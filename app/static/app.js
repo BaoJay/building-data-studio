@@ -30,6 +30,7 @@ const DEFAULTS = {
   decimals: 1, tiles_layer: "buildings", minzoom: 13, maxzoom: 15, drop: "drop-densest", extend_zooms: true,
   simplification: "", max_tile_kb: 500, shared_borders: false, attribution: "", makevalid: false, keep_temp: false,
   shadows: false, shadow_min_height: 0, tier_enabled: true, tier_osm_tags: "",
+  small_on: false, small_m2: 10,
 };
 
 const state = {
@@ -856,6 +857,7 @@ function renderOptions(p) {
       <legend>Báo cáo</legend>
       <span class="hint">Thống kê chiều cao theo các cột phân loại:</span>
       <div class="checklist" id="catList"></div>
+      <label class="check">${chk("small_on", pr.small_on)} Tỉ lệ footprint dưới ${num("small_m2", pr.small_m2, 'min="0.1" step="any" style="width:6em"')} m²</label>
       <label class="check">${chk("keep_temp", pr.keep_temp)} Giữ file tạm sau khi chạy (để debug)</label>
     </fieldset>
   </div>`;
@@ -969,6 +971,7 @@ function collectConfig() {
     attribution: val("attribution"), makevalid: el.makevalid.checked, keep_temp: el.keep_temp.checked,
     shadows: el.shadows.checked, shadow_min_height: numv("shadow_min_height") || 0,
     tier_enabled: el.tier_enabled.checked, tier_osm_tags: val("tier_osm_tags"),
+    small_on: el.small_on.checked, small_m2: numv("small_m2"),
   };
   const config = {
     input: { path: p.path, layer: p.layer, geom_column: el.geom_column ? val("geom_column") : null, src_crs: el.src_crs ? val("src_crs") : null },
@@ -988,7 +991,8 @@ function collectConfig() {
       shared_borders: prefs.shared_borders, attribution: prefs.attribution, shadows: prefs.shadows,
       shadow_min_height: prefs.shadow_min_height,
     },
-    report: { category_cols: $$('input[name="cat"]:checked').map((c) => c.value), id_col: val("id_col") || null },
+    report: { category_cols: $$('input[name="cat"]:checked').map((c) => c.value), id_col: val("id_col") || null,
+      small_m2: prefs.small_on && prefs.small_m2 > 0 ? prefs.small_m2 : null },
     tier: { enabled: prefs.tier_enabled, osm_tags: prefs.tier_osm_tags || null },
   };
   return { config, prefs };
@@ -1173,7 +1177,7 @@ function renderReport(job) {
   const ov = r.overlap;
   if (ov) {
     html += section(`Footprint chồng lấn: ${fmtNum(ov.ratio_pct, 3)}%`,
-      `Σ diện tích giao từng cặp / Σ diện tích footprint = ${fmtInt(ov.overlap_m2)} / ${fmtInt(ov.total_m2)} m² · ${fmtInt(ov.pairs)} cặp ≥ ${ov.min_m2} m² · ${fmtInt(ov.overlapping_footprints)}/${fmtInt(ov.footprints)} footprint bị chồng${ov.parts_excluded ? " · không tính khối con" : ""} · top ${ov.top.length} theo % diện tích bị đè`,
+      `Σ diện tích giao từng cặp / Σ diện tích footprint = ${fmtInt(ov.overlap_m2)} / ${fmtInt(ov.total_m2)} m² · ${fmtInt(ov.pairs)} cặp ≥ ${ov.min_m2} m² · ${fmtInt(ov.overlapping_footprints)}/${fmtInt(ov.footprints)} footprint bị chồng${ov.parts_excluded ? " · không tính khối con" : ""}${ov.small ? ` · footprint < ${ov.small.below_m2} m²: ${fmtInt(ov.small.count)} (${fmtNum(ov.small.pct, 2)}%)` : ""} · top ${ov.top.length} theo % diện tích bị đè`,
       featureTable(ov.top, pm, idCol || "feature_fid", false,
         { ...OVERLAP_TIPS, ...(idCol ? { [idCol]: `id của footprint bị chồng lấn (cột ${idCol})` } : {}) }));
   }

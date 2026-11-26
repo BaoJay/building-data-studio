@@ -125,6 +125,19 @@ class JobConfig:
     want_csv: bool = False  # QC list for Excel (app.qccsv)
     tier: bool = False  # building_tier_v2 ([B-05]) on every footprint
     tier_osm_tags: Path | None = None  # OSM tags Parquet (osm_id, tags); None = newest canonical snapshot
+    small_m2: float | None = None  # report the share of footprints below this area; None = off
+
+
+def _small_m2(raw: Any) -> float | None:
+    if raw in (None, "", False):
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        raise ConfigError(f"report.small_m2 phải là số: {raw!r}") from None
+    if not 0 < v < 1e9:
+        raise ConfigError(f"report.small_m2 phải > 0: {raw!r}")
+    return v
 
 
 def safe_name(raw: str) -> str:
@@ -245,6 +258,7 @@ def parse_config(raw: dict[str, Any]) -> JobConfig:
         tiles=tiles,
         category_cols=tuple(str(c) for c in report_raw.get("category_cols", [])),
         report_id_col=report_raw.get("id_col") or None,
+        small_m2=_small_m2(report_raw.get("small_m2")),
         keep_temp=bool(out.get("keep_temp", False)),
         want_csv=want_csv,
         tier=bool(tier_raw.get("enabled")),
@@ -773,7 +787,7 @@ class Pipeline(StagedPipeline):
         try:
             section = overlap.overlap_section(self.normalized, self.cfg.gpkg_layer, GEOM_NAME,
                                               (self.job.report or {}).get("id_col"), self.work,
-                                              lambda cmd: self._run(cmd, step))
+                                              lambda cmd: self._run(cmd, step), self.cfg.small_m2)
         except Exception as exc:  # QA only: never fail the convert over it
             step.detail = "Lỗi, bỏ qua"
             self.job.add_log(f"CẢNH BÁO: không tính được chồng lấn footprint: {exc}")
@@ -783,6 +797,8 @@ class Pipeline(StagedPipeline):
         step.detail = f"{section['ratio_pct']}% diện tích"
         self.job.add_log(f"Chồng lấn: {section['overlap_m2']:,} / {section['total_m2']:,} m² "
                          f"({section['ratio_pct']}%), {section['pairs']:,} cặp ≥ {section['min_m2']:g} m²")
+        if sm := section.get("small"):
+            self.job.add_log(f"Footprint < {sm['below_m2']:g} m²: {sm['count']:,}/{section['footprints']:,} ({sm['pct']}%)")
 
     def _step_fgb(self, step: Step) -> None:
         cfg = self.cfg

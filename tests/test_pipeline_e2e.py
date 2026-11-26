@@ -301,8 +301,10 @@ def test_footprint_overlap_report(tmp_path: Path) -> None:
         {"type": "Feature", "properties": {"building_id": b, "parent_building_id": p, "height_m": 10.0},
          "geometry": {"type": "Polygon", "coordinates": c}} for b, p, c in shapes]}), encoding="utf-8")
     cfg = _config(src, tmp_path / "out", output={"pmtiles": False},
-                  height={"prov_col": None}, report={"category_cols": []})
+                  height={"prov_col": None}, report={"category_cols": [], "small_m2": 4000})
     ov = _run(cfg)["report"]["overlap"]
+    # X, Z ≈ 3,000 m², Y ≈ 6,000 m² (P is a part, left out) -> 2 of 3 under 4,000 m².
+    assert (ov["small"]["count"], ov["small"]["pct"]) == (2, pytest.approx(66.67, abs=0.01))
     # X = 1 unit, Y = 2 units, Z = 1 unit, overlap = 0.5 unit -> 0.5 / 4.
     assert ov["ratio_pct"] == pytest.approx(12.5, abs=0.1)
     assert (ov["pairs"], ov["overlapping_footprints"], ov["footprints"]) == (1, 2, 3)

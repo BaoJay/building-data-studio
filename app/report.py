@@ -304,6 +304,8 @@ def render_markdown(report: dict[str, Any], title: str) -> str:
                   f"{ov['overlap_m2']:,} / {ov['total_m2']:,} m² = **{ov['ratio_pct']}%**",
                   f"- {ov['pairs']:,} cặp chồng nhau (≥ {ov['min_m2']:g} m²), {ov['overlapping_footprints']:,}/"
                   f"{ov['footprints']:,} footprint bị chồng" + (" · không tính khối con" if ov["parts_excluded"] else "")]
+        if sm := ov.get("small"):
+            lines.append(f"- Footprint dưới {sm['below_m2']:g} m²: {sm['count']:,}/{ov['footprints']:,} = **{sm['pct']}%**")
         if ov["top"]:
             keys = [k for k in ov["top"][0] if k != "center"]
             lines += ["", "| " + " | ".join(keys) + " | lat, long |", "|" + "---|" * (len(keys) + 1)]

@@ -42,11 +42,12 @@ def pairs_sql(table: str, geom: str, has_is_part: bool) -> str:
     )
 
 
-def total_sql(table: str, geom: str, has_is_part: bool) -> str:
+def total_sql(table: str, geom: str, has_is_part: bool, small_m2: float | None = None) -> str:
     g = q(geom)
     where = 'WHERE NOT coalesce("is_part", 0)' if has_is_part else ""
-    return (f"SELECT SUM({_m2(f'ST_Area({g})', f'(ST_MinY({g}) + ST_MaxY({g})) / 2')}) AS m2, COUNT(*) AS n "
-            f"FROM {q(table)} {where}")
+    area = _m2(f'ST_Area({g})', f'(ST_MinY({g}) + ST_MaxY({g})) / 2')
+    small = f", SUM(CASE WHEN {area} < {float(small_m2)} THEN 1 ELSE 0 END) AS small" if small_m2 else ""
+    return f"SELECT SUM({area}) AS m2, COUNT(*) AS n{small} FROM {q(table)} {where}"
 
 
 def _query_csv(gpkg: Path, sql: str, out: Path, run: Callable[[list[str]], None]) -> list[dict[str, str]]:
@@ -57,13 +58,17 @@ def _query_csv(gpkg: Path, sql: str, out: Path, run: Callable[[list[str]], None]
 
 
 def overlap_section(gpkg: Path, table: str, geom: str, id_col: str | None, work: Path,
-                    run: Callable[[list[str]], None]) -> dict[str, Any]:
+                    run: Callable[[list[str]], None], small_m2: float | None = None) -> dict[str, Any]:
     with closing(tools.connect_ro(gpkg)) as conn:
         has_is_part = "is_part" in {r[1] for r in conn.execute(f"PRAGMA table_info({q(table)})")}
-    total = _query_csv(gpkg, total_sql(table, geom, has_is_part), work / "overlap_total.csv", run)[0]
+    total = _query_csv(gpkg, total_sql(table, geom, has_is_part, small_m2), work / "overlap_total.csv", run)[0]
     pairs = _query_csv(gpkg, pairs_sql(table, geom, has_is_part), work / "overlap_pairs.csv", run)
-    return summarize(pairs, float(total["m2"] or 0), int(total["n"] or 0),
-                     lambda fids: _ids(gpkg, table, id_col, fids), id_col, has_is_part)
+    section = summarize(pairs, float(total["m2"] or 0), int(total["n"] or 0),
+                        lambda fids: _ids(gpkg, table, id_col, fids), id_col, has_is_part)
+    if small_m2:
+        n, small = section["footprints"], int(float(total["small"] or 0))
+        section["small"] = {"below_m2": small_m2, "count": small, "pct": round(100 * small / n, 2) if n else 0.0}
+    return section
 
 
 def summarize(pairs: list[dict[str, str]], total_m2: float, footprints: int,

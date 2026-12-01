@@ -1031,6 +1031,106 @@ class CanonicalPipeline(Pipeline):
         step.detail = self.build_id
 
 
+def landmark_ids(con: Any, parquet: Path, records: list[dict[str, Any]], dataset: str) -> dict[str, str]:
+    """building_id of each landmark of the dataset in an imported canonical file: its own id when the
+    file has it, else the id of the building of its OSM source_id; landmarks found in neither are left out."""
+    recs = [r for r in records if r.get("dataset") == dataset]
+    if not recs:
+        return {}
+    rows = con.execute(f"SELECT building_id, source_id FROM read_parquet({sql_str(str(parquet))}) "
+                       "WHERE list_contains(?, building_id) OR list_contains(?, source_id)",
+                       [[r["building_id"] for r in recs], [r["source_id"] for r in recs if r.get("source_id")]]).fetchall()
+    have, by_sid = {b for b, _ in rows}, {s: b for b, s in rows}
+    return {r["id"]: r["building_id"] if r["building_id"] in have else by_sid[r["source_id"]]
+            for r in recs if r["building_id"] in have or r.get("source_id") in by_sid}
+
+
+class ImportPipeline(Pipeline):
+    """An existing canonical Parquet (e.g. a VMAPS production release) put in use as is: no conflation,
+    its building_ids seed the ID registry so later builds keep them."""
+
+    def __init__(self, job: Job, registry: FileRegistry, area: Area, src: Path, root: Path,
+                 library: landmark_library.Library | None = None) -> None:
+        super().__init__(job, registry, convert_config(area, root, f"{OSM_ATTRIBUTION} · {gob.ATTRIBUTION}"))
+        self.area, self.src, self.root = area, src, root
+        self.library = library or landmark_library.Library(landmark_library.default_dir())
+        self.build_id = "build-bldg-" + self.out_dir.name.rsplit("__", 1)[-1]
+        self.parquet_out = self.out_dir / f"{out_name(area)}.parquet"
+        self.cfg = replace(self.cfg, input_path=self.parquet_out)
+        self.counts: dict[str, Any] = {}
+        self.bbox: list[float] = []
+
+    def intro(self) -> list[str]:
+        return [f"Building Data Studio {__version__} — nhập canonical {self.area.label} từ {self.src}",
+                f"Build {self.build_id}", f"Thư mục output: {self.out_dir}"]
+
+    def plan(self) -> list[Step]:
+        return [Step("import", f"Nhập {self.src.name} (giữ nguyên building_id)"), *Pipeline.plan(self),
+                Step("publish", "Lưu build, seed ID registry và đặt làm canonical đang dùng")]
+
+    def _step_import(self, step: Step) -> None:
+        import duckdb
+
+        with duckdb.connect() as con:
+            load_extension(con, "spatial")
+            src = f"read_parquet({sql_str(str(self.src))})"
+            cols = {r[0] for r in con.execute(f"DESCRIBE SELECT * FROM {src}").fetchall()}
+            if not {"building_id", "source_id"} <= cols or not cols & {"geometry", "geometry_wkb"}:
+                raise ConfigError(f"{self.src.name} cần các cột building_id, source_id và geometry / geometry_wkb.")
+            select = "* EXCLUDE (geometry_wkb), ST_GeomFromWKB(geometry_wkb) AS geometry" if "geometry_wkb" in cols else "*"
+            where = "WHERE coalesce(status, 'active') = 'active'" if "status" in cols else ""
+            con.execute(f"COPY (SELECT {select} FROM {src} {where}) TO {sql_str(str(self.parquet_out))} "
+                        "(FORMAT PARQUET, COMPRESSION ZSTD)")
+            out = f"read_parquet({sql_str(str(self.parquet_out))})"
+            by = dict(con.execute(f"SELECT winning_source, count(*) FROM {out} GROUP BY 1").fetchall()
+                      if "winning_source" in cols else [])
+            parts_sql = "count(parent_building_id)" if "parent_building_id" in cols else "0"
+            total, parts, *box = con.execute(
+                f"SELECT count(*), {parts_sql}, min(ST_XMin(geometry)), min(ST_YMin(geometry)), "
+                f"max(ST_XMax(geometry)), max(ST_YMax(geometry)) FROM {out}").fetchone()
+        # An older release may lack the newer tier columns (height_class, tier_basis, …).
+        self.cfg = replace(self.cfg, category_cols=tuple(c for c in self.cfg.category_cols if c in cols))
+        self.counts = {"total": total, "by_winning_source": by, "parts": parts}
+        self.bbox = [round(v, 6) for v in box]
+        self._add_output("parquet", "Canonical Parquet", self.parquet_out, "data")
+        step.detail = f"{total:,} building"
+
+    def _step_publish(self, step: Step) -> None:
+        import duckdb
+
+        files = {"parquet": self.parquet_out.name, "gpkg": self.gpkg_out.name, "pmtiles": self.pmtiles_out.name,
+                 "report": "canonical_report.md"}
+        with duckdb.connect() as con:
+            ids = landmark_ids(con, self.parquet_out, self.library.records(), self.area.key)
+        build = {
+            "build_id": self.build_id, "dataset": self.area.key, "label": self.area.label,
+            "aoi": {"mode": "area", "label": self.area.label, "cells": [], "km2": None, "bbox": self.bbox},
+            "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "app_version": __version__,
+            "config_version": f"import:{self.src.stem}", "tier_rule": None, "tile_schema": "vmap-buildings",
+            "sources": {"import": {"file": str(self.src), "rows": self.counts["total"]}}, "counts": self.counts,
+            "landmarks": {"ids": ids, "report": []}, "files": files, "activated": True,
+        }
+        (self.out_dir / BUILD_NAME).write_text(json.dumps(build, ensure_ascii=False, indent=2), encoding="utf-8")
+        by = ", ".join(f"{k} {v:,}" for k, v in self.counts["by_winning_source"].items())
+        (self.out_dir / "canonical_report.md").write_text(
+            f"# Canonical Building Data — {self.area.label} · {self.build_id}\n\n"
+            f"- Nhập nguyên trạng từ `{self.src}` (không conflation, giữ building_id)\n"
+            f"- {self.counts['total']:,} building ({by})\n- Nhập lúc {build['built_at']} · app {__version__}\n",
+            encoding="utf-8")
+        with duckdb.connect() as con:
+            reg = idregistry.Registry.load(con, area_dir(self.root, self.area) / idregistry.FILE_NAME)
+            st = reg.seed(con, self.parquet_out)
+            reg.save(con, self.build_id)
+        self.job.add_log(f"ID registry: thêm {st['added']:,} khoá, bỏ {st['skipped']:,} source_id không phải OSM/GOB "
+                  f"({len(reg):,} khoá)")
+        for lid, bid in ids.items():
+            self.library.bind(lid, dataset=self.area.key, building_id=bid, source_id=None, build_id=self.build_id)
+        self.job.add_log(f"Landmark: {len(ids)} landmark của {self.area.key} có trong file nhập")
+        write_active(self.root, self.area, self.out_dir, build)
+        self.job.add_log(f"Canonical {self.area.label} đang dùng: {self.out_dir.name}")
+        step.detail = self.build_id
+
+
 def _ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
@@ -1109,6 +1209,15 @@ def render_report(b: dict[str, Any]) -> str:
 def execute(job: Job, registry: FileRegistry, root: Path | None = None,
             library: landmark_library.Library | None = None) -> None:
     """Entry point used by the JobManager worker thread."""
+    src = str(job.config.get("import_file") or "").strip()
+    if src:
+        def build() -> ImportPipeline:
+            area = AREAS.get(str(job.config.get("area") or DEFAULT_AREA))
+            if area is None or not Path(src).is_file():
+                raise ConfigError(f"Không có khu vực {job.config.get('area')!r} hoặc không thấy file {src}.")
+            return ImportPipeline(job, registry, area, Path(src), root or default_dir(), library)
+        run_job(job, build)
+        return
     run_job(job, lambda: CanonicalPipeline(job, registry, parse_options(job.config), root or default_dir(), library))
 
 
@@ -1126,6 +1235,8 @@ def main() -> None:
     ap.add_argument("--gba", help="File Global Building Atlas (tuỳ chọn)")
     ap.add_argument("--poi", help="File POI Parquet cho luật tier 4 (tuỳ chọn)")
     ap.add_argument("--seed", help="File canonical production để giữ building_id (vd canonical_building_v7….parquet)")
+    ap.add_argument("--import", dest="import_file",
+                    help="Nhập nguyên trạng một file canonical Parquet làm build đang dùng (không conflation)")
     ap.add_argument("--no-activate", action="store_true", help="Không đặt build làm canonical đang dùng")
     ap.add_argument("--dir", type=Path, help=f"Thư mục canonical (mặc định {default_dir()})")
     args = ap.parse_args()
@@ -1133,7 +1244,7 @@ def main() -> None:
     config = {"area": args.area, "aoi": "h3" if (args.h3 or args.cells) else "area", "h3_preset": args.h3,
               "h3_cells": args.cells, "osm_source": osm_source, "osm_file": args.osm if osm_source == "file" else None,
               "gob_refresh": args.gob_refresh, "gba_file": args.gba, "poi_file": args.poi, "seed_file": args.seed,
-              "activate": not args.no_activate}
+              "activate": not args.no_activate, "import_file": args.import_file}
     job = Job(id="cli", name="canonical", kind="canonical", config=config)
     printed = 0
 

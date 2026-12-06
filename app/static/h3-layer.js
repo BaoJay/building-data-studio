@@ -1,6 +1,7 @@
 // H3 r8 cells over the /preview map, to split the QC of a release between people: a grid of
-// the view, a pasted list of cells (or the preset of the release), and a selection made by
-// clicking cells, copied as "id, id, …". Cells come from the server (app/h3grid.py) as GeoJSON.
+// the view, a pasted list of cells (or a milestone: Milestone 1, Milestone 2 and its corridors),
+// and a selection made by clicking cells, copied as "id, id, …". Cells come from the server
+// (app/h3grid.py) as GeoJSON; a milestone cell carries its province, ward, zone type and score.
 import { $, fetchOk, toast } from "/static/util.js";
 import { recall, remember } from "/static/basemap.js";
 
@@ -39,32 +40,34 @@ export async function bindH3(map) {
   });
   $("#h3Show").addEventListener("click", () => showList($("#h3Input").value, true));
   $("#h3ClearList").addEventListener("click", () => { $("#h3Input").value = ""; showList("", false); });
-  $("#h3Copy").addEventListener("click", copySelection);
+  $("#h3Copy").addEventListener("click", () => copyCells([...h3.selected]));
   $("#h3SelectList").addEventListener("click", () => {
     h3.list.features.forEach((f) => h3.selected.add(f.properties.h3));
     syncSelection();
   });
   $("#h3ClearSel").addEventListener("click", () => { h3.selected.clear(); syncSelection(); });
-  $("#h3Preset").addEventListener("click", () => {
-    const p = h3.presets[0];
-    if (!p) return;
-    $("#h3Input").value = p.cells.join(", ");
-    showList($("#h3Input").value, true);
-  });
+  $("#h3PresetSel").addEventListener("change", () => { remember("h3.preset", $("#h3PresetSel").value); syncPresetButtons(); showPreset(); });
+  $("#h3PresetShow").addEventListener("click", showPreset);
+  $("#h3PresetCopy").addEventListener("click", () => { const p = currentPreset(); if (p) copyCells(p.cells); });
 
   map.on("moveend", () => { clearTimeout(h3.gridTimer); h3.gridTimer = setTimeout(syncGrid, 250); });
   map.on("mousemove", (e) => {
     const cell = cellAt(e.point);
-    $("#h3Hover").textContent = cell ? `Ô dưới chuột: ${cell}` : "";
+    $("#h3Hover").textContent = cell ? hoverText(cell) : "";
     if ($("#h3Pick").checked) map.getCanvas().style.cursor = cell ? "pointer" : "";
   });
 
   fetchOk("/api/h3/presets").then((r) => r.json()).then((d) => {
     h3.presets = d.presets || [];
-    const p = h3.presets[0];
-    $("#h3Preset").hidden = !p;
-    if (p) $("#h3Preset").textContent = `Nạp ${p.label}`;
-  }, () => { $("#h3Preset").hidden = true; });
+    const sel = $("#h3PresetSel");
+    sel.innerHTML = "";
+    const parts = new Set(h3.presets.flatMap((p) => p.parts));
+    for (const p of h3.presets) sel.append(new Option(`${parts.has(p.key) ? "\u00a0\u00a0\u00a0└ " : ""}${p.label} (${p.cells.length} ô)`, p.key));
+    const saved = recall("h3.preset");
+    if (h3.presets.some((p) => p.key === saved)) sel.value = saved;
+    $("#h3PresetBox").hidden = !h3.presets.length;
+    syncPresetButtons();
+  }, () => { $("#h3PresetBox").hidden = true; });
 
   ensureH3Layers();
   syncGrid();
@@ -113,6 +116,54 @@ function cellAt(point) {
   return map.queryRenderedFeatures(point, { layers })[0]?.properties.h3 || null;
 }
 
+function currentPreset() { return h3.presets.find((p) => p.key === $("#h3PresetSel").value) || null; }
+
+function syncPresetButtons() {
+  const p = currentPreset();
+  $("#h3PresetCopy").textContent = p ? `Copy ${p.cells.length} ô của bộ này` : "Copy ô của bộ này";
+  $("#h3PresetCopy").disabled = !p;
+  $("#h3PresetShow").disabled = !p;
+}
+
+// Shows the chosen milestone as the pasted list and flies to it. A milestone made of corridors far
+// apart (Milestone 2: Hà Nội – Hưng Yên and TP.HCM, ~1,100 km) would fit to the whole country, so
+// the map goes to the corridor nearest to where it is now; the other one is a pick in the list.
+async function showPreset() {
+  const p = currentPreset();
+  if (!p) return;
+  $("#h3Input").value = p.cells.join(", ");
+  await showList($("#h3Input").value, (features) => {
+    if (!p.parts.length) {
+      fitTo(features);
+      $("#h3PresetNote").textContent = `${p.label}: ${features.length} ô.`;
+      return;
+    }
+    const groups = p.parts.map((key) => ({ key, feats: features.filter((f) => f.properties.tuyen === key) })).filter((g) => g.feats.length);
+    const c = h3.map.getCenter();
+    const dist = (g) => { const [x, y] = centroid(g.feats); return (x - c.lng) ** 2 + (y - c.lat) ** 2; };
+    const near = groups.reduce((a, b) => (dist(b) < dist(a) ? b : a), groups[0]);
+    if (!near) { fitTo(features); return; }
+    fitTo(near.feats);
+    const label = (key) => h3.presets.find((q) => q.key === key)?.label.replace(/^Milestone 2 · /, "") || key;
+    const others = groups.filter((g) => g !== near).map((g) => `${label(g.key)} (${g.feats.length} ô)`);
+    $("#h3PresetNote").textContent = `Hiện đủ ${features.length} ô; đang zoom tới ${label(near.key)} (${near.feats.length} ô), gần khung nhìn nhất.`
+      + (others.length ? ` Chọn ${others.join(", ")} trong danh sách để sang vùng kia.` : "");
+  });
+}
+
+function centroid(features) {
+  let x = 0, y = 0, n = 0;
+  for (const f of features) { const r = f.geometry.coordinates[0]; for (const [a, b] of r.slice(0, -1)) { x += a; y += b; n++; } }
+  return [x / n, y / n];
+}
+
+function hoverText(cell) {
+  const p = h3.feats.get(cell)?.properties || {};
+  const bits = [p.milestone && p.milestone.replace(/ · /g, " + "), p.tinh, p.phuong_xa, p.loai_vung,
+    p.diem != null && p.diem !== "" && `điểm ${Number(p.diem).toFixed(3)}`].filter(Boolean);
+  return `Ô dưới chuột: ${cell}${bits.length ? ` · ${bits.join(" · ")}` : ""}${p.vung ? `\nVùng: ${p.vung}` : ""}`;
+}
+
 function keep(feats) { feats.forEach((f) => h3.feats.set(f.properties.h3, f)); }
 
 function selectionData() {
@@ -141,7 +192,7 @@ async function showList(text, fit) {
   $("#h3ListNote").textContent = !text.trim() ? "" : `${n} ô${res.length ? ` (r${res.join(", r")})` : ""} trên bản đồ`
     + (invalid.length ? ` · bỏ qua ${invalid.length} giá trị không phải ID H3: ${invalid.slice(0, 5).join(", ")}${invalid.length > 5 ? "…" : ""}` : "");
   $("#h3SelectList").disabled = !n;
-  if (fit && n) fitTo(h3.list.features);
+  if (fit && n) (typeof fit === "function" ? fit : fitTo)(h3.list.features);
   await fetchMissing();
   syncSelection();
 }
@@ -218,8 +269,9 @@ function syncNotes() {
     : `${n} ô đã chọn${inList != null ? ` (${inList} trong danh sách đã dán)` : ""}.`;
 }
 
-async function copySelection() {
-  const text = [...h3.selected].join(", ");
+async function copyCells(cells) {
+  if (!cells.length) return;
+  const text = cells.join(", ");
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -229,5 +281,5 @@ async function copySelection() {
     document.execCommand("copy");
     ta.remove();
   }
-  toast(`Đã copy ${h3.selected.size} ô H3.`);
+  toast(`Đã copy ${cells.length} ô H3.`);
 }

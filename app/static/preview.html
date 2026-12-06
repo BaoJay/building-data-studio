@@ -53,10 +53,17 @@
       <label class="check"><input type="checkbox" id="h3Grid"> Hiện lưới H3 r8 trong khung nhìn</label>
       <div class="hint" id="h3GridNote"></div>
       <label class="check"><input type="checkbox" id="h3Pick"> Click để chọn ô (thay vì chọn building)</label>
+      <div class="h3-milestone" id="h3PresetBox" hidden>
+        <label class="field"><span>Bộ ô Milestone (chọn là hiện + zoom tới đúng vùng)</span><select id="h3PresetSel"></select></label>
+        <div class="btn-row">
+          <button class="btn small" id="h3PresetShow" type="button">Hiện + zoom tới vùng</button>
+          <button class="btn small primary" id="h3PresetCopy" type="button">Copy ô của bộ này</button>
+        </div>
+        <div class="hint" id="h3PresetNote"></div>
+      </div>
       <textarea id="h3Input" rows="3" spellcheck="false" placeholder="Dán ID ô H3, cách nhau bằng dấu phẩy, khoảng trắng hoặc xuống dòng"></textarea>
       <div class="btn-row">
         <button class="btn small" id="h3Show" type="button">Hiện lên bản đồ</button>
-        <button class="btn small" id="h3Preset" type="button" hidden></button>
         <button class="btn small" id="h3ClearList" type="button">Xoá danh sách</button>
       </div>
       <div class="hint" id="h3ListNote"></div>

@@ -169,6 +169,7 @@ def test_queries():
     assert q.count("(21.000000,105.800000,21.050000,105.850000)") == 4  # overpass wants s,w,n,e
     assert 'way["building:part"]' in q and q.endswith("out geom meta qt;")
     assert "VN-HN" in osmdirect.boundary_query("VN-HN")
+    assert '["admin_level"="2"]["ISO3166-1"="VN"]' in osmdirect.boundary_query("VN")
 
 
 def test_parse_hstore_and_geojsonseq():

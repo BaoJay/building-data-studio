@@ -1,0 +1,354 @@
+{
+  "schema": 2,
+  "id": "way_622296615",
+  "building_id": "01a12f2d-458f-710c-926f-fa14a9bd686a",
+  "name": "Landmark 81",
+  "link": "way/622296615",
+  "footprint": {
+    "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            106.7213899,
+            10.7951415
+          ],
+          [
+            106.7212853,
+            10.7952917
+          ],
+          [
+            106.7214569,
+            10.795409
+          ],
+          [
+            106.7216192,
+            10.7952061
+          ],
+          [
+            106.7218485,
+            10.7953787
+          ],
+          [
+            106.722094,
+            10.7950533
+          ],
+          [
+            106.7222214,
+            10.7951429
+          ],
+          [
+            106.7222589,
+            10.7950954
+          ],
+          [
+            106.7221959,
+            10.7950348
+          ],
+          [
+            106.7222844,
+            10.7948649
+          ],
+          [
+            106.7221785,
+            10.7948056
+          ],
+          [
+            106.7222214,
+            10.7947463
+          ],
+          [
+            106.7221664,
+            10.7947042
+          ],
+          [
+            106.722149,
+            10.7945882
+          ],
+          [
+            106.7221986,
+            10.7945197
+          ],
+          [
+            106.7221422,
+            10.7944684
+          ],
+          [
+            106.7221946,
+            10.7944051
+          ],
+          [
+            106.7220135,
+            10.7942576
+          ],
+          [
+            106.7219558,
+            10.7943287
+          ],
+          [
+            106.7218848,
+            10.7942826
+          ],
+          [
+            106.7218231,
+            10.7943551
+          ],
+          [
+            106.7217547,
+            10.7943103
+          ],
+          [
+            106.7216447,
+            10.794446
+          ],
+          [
+            106.7215857,
+            10.7943985
+          ],
+          [
+            106.7211914,
+            10.7949189
+          ],
+          [
+            106.7211592,
+            10.7949624
+          ],
+          [
+            106.7211914,
+            10.7949874
+          ],
+          [
+            106.7213899,
+            10.7951415
+          ]
+        ]
+      ]
+    },
+    "centroid": [
+      106.72175401,
+      10.79484009
+    ],
+    "area_m2": 9330.71,
+    "bbox": [
+      106.7211592,
+      10.7942576,
+      106.7222844,
+      10.795409
+    ],
+    "size_m": [
+      123.04,
+      127.31
+    ],
+    "height": 461.2,
+    "base": 0.0,
+    "matched": "id",
+    "pieces": 2,
+    "height_field": "height_m"
+  },
+  "source": {
+    "name": "canonical_building_vietnam.pmtiles",
+    "path": "/home/baojay/building-data-studio/canonical/vietnam/canonical_building_vietnam__20261201-035621/canonical_building_vietnam.pmtiles",
+    "layer": "buildings",
+    "id_field": "building_id",
+    "zoom": 16,
+    "parent_field": "parent_building_id",
+    "building_id": "01a12f2d-458f-710c-926f-fa14a9bd686a"
+  },
+  "created_at": "2026-12-01T04:08:31+00:00",
+  "updated_at": "2026-12-01T04:09:08+00:00",
+  "in_use": 1,
+  "versions": [
+    {
+      "version": 1,
+      "file": "v1.glb",
+      "original_name": "landmark_81_hcm_v1_shell_lit_z17.glb",
+      "size": 213688,
+      "sha256": "4b989d0aa7579c0bc9cf6a2c5e432127055fc69144ba10e89abf2128f29d8b47",
+      "uploaded_at": "2026-12-01T04:08:49+00:00",
+      "by": "baojay",
+      "note": "",
+      "same_as": null,
+      "model": {
+        "meshes": 10,
+        "triangles": 2787,
+        "materials": 10,
+        "textures": 11,
+        "bounds": [
+          [
+            -65.0936,
+            0.0,
+            -63.3363
+          ],
+          [
+            58.0421,
+            461.2,
+            64.8678
+          ]
+        ],
+        "unreadable": [],
+        "generator": "Khronos glTF Blender I/O v5.2.40",
+        "anchor": {
+          "lat": 10.7948403,
+          "lon": 106.721754
+        },
+        "lod": {
+          "lod_zoom": 17,
+          "zoom_range": [
+            17,
+            null
+          ]
+        },
+        "emissive_groups": {
+          "led_white": 1,
+          "windows": 3
+        },
+        "glass": 3
+      },
+      "placement": {
+        "heading": 0.0,
+        "scale": 1.0,
+        "anchor": "origin",
+        "lon": 106.721754,
+        "lat": 10.7948403
+      },
+      "lods": [
+        {
+          "lod_zoom": 16,
+          "zoom_range": [
+            15,
+            17
+          ],
+          "file": "v1_z16.glb",
+          "original_name": "landmark_81_hcm_v1_shell_lit_z16.glb",
+          "size": 136276,
+          "sha256": "8b98a559a43ab6e4f66194b0c68a0ffb49d589af373ed5f17bf60c232165cd7a",
+          "uploaded_at": "2026-12-01T04:08:49+00:00",
+          "by": "baojay",
+          "model": {
+            "meshes": 10,
+            "triangles": 1733,
+            "materials": 10,
+            "textures": 11,
+            "bounds": [
+              [
+                -65.0936,
+                0.0,
+                -63.3363
+              ],
+              [
+                58.0421,
+                461.2,
+                64.8678
+              ]
+            ],
+            "unreadable": [],
+            "generator": "Khronos glTF Blender I/O v5.2.40",
+            "anchor": {
+              "lat": 10.7948403,
+              "lon": 106.721754
+            },
+            "lod": {
+              "lod_zoom": 16,
+              "zoom_range": [
+                15,
+                17
+              ]
+            },
+            "emissive_groups": {
+              "led_white": 1,
+              "windows": 3
+            },
+            "glass": 3
+          }
+        },
+        {
+          "lod_zoom": 15,
+          "zoom_range": [
+            0,
+            15
+          ],
+          "file": "v1_z15.glb",
+          "original_name": "landmark_81_hcm_v1_shell_lit_z15.glb",
+          "size": 75716,
+          "sha256": "55ae7a0f4352f8e4c3d44807a92e40904a4862528e3da160f75cfc868aaee207",
+          "uploaded_at": "2026-12-01T04:08:49+00:00",
+          "by": "baojay",
+          "model": {
+            "meshes": 9,
+            "triangles": 938,
+            "materials": 9,
+            "textures": 9,
+            "bounds": [
+              [
+                -65.0936,
+                0.0,
+                -63.3363
+              ],
+              [
+                58.0421,
+                461.2,
+                64.8678
+              ]
+            ],
+            "unreadable": [],
+            "generator": "Khronos glTF Blender I/O v5.2.40",
+            "anchor": {
+              "lat": 10.7948403,
+              "lon": 106.721754
+            },
+            "lod": {
+              "lod_zoom": 15,
+              "zoom_range": [
+                0,
+                15
+              ]
+            },
+            "emissive_groups": {
+              "led_white": 1,
+              "windows": 2
+            },
+            "glass": 2
+          }
+        }
+      ]
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-01T04:08:31+00:00",
+      "by": "baojay",
+      "action": "register"
+    },
+    {
+      "at": "2026-12-01T04:08:49+00:00",
+      "by": "baojay",
+      "action": "upload",
+      "version": 1,
+      "note": ""
+    },
+    {
+      "at": "2026-12-01T04:08:49+00:00",
+      "by": "baojay",
+      "action": "lod",
+      "version": 1,
+      "lod_zoom": 16
+    },
+    {
+      "at": "2026-12-01T04:08:49+00:00",
+      "by": "baojay",
+      "action": "lod",
+      "version": 1,
+      "lod_zoom": 15
+    },
+    {
+      "at": "2026-12-01T04:09:08+00:00",
+      "by": "baojay",
+      "action": "use",
+      "from": null,
+      "to": 1,
+      "note": ""
+    }
+  ],
+  "dataset": "vietnam",
+  "source_id": "way/622296615"
+}

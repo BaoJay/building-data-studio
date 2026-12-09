@@ -208,7 +208,9 @@ def boundary_query(region: str, timeout: int = TIMEOUT_SECONDS) -> str:
     """Overpass QL: the administrative relation with this ISO 3166-2 code (e.g. VN-HN)."""
     if not re.fullmatch(r"[A-Z]{2}(-[A-Z0-9]{1,3})?", region):
         raise ConfigError(f"Mã ISO 3166-2 không hợp lệ: {region!r}")
-    return (f'[out:json][timeout:{timeout}];rel["boundary"="administrative"]["ISO3166-2"="{region}"];out geom;')
+    # A bare country code (e.g. VN) is the admin_level 2 relation, tagged ISO3166-1 instead.
+    code = f'["ISO3166-2"="{region}"]' if "-" in region else f'["admin_level"="2"]["ISO3166-1"="{region}"]'
+    return f'[out:json][timeout:{timeout}];rel["boundary"="administrative"]{code};out geom;'
 
 
 def parse_boundary(data: dict[str, Any]) -> list[osmgeom.Polygon]:

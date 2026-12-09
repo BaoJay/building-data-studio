@@ -279,7 +279,7 @@
     "building_id": "way/1327061631"
   },
   "created_at": "2026-11-03T02:39:41+00:00",
-  "updated_at": "2026-11-09T10:24:38+07:00",
+  "updated_at": "2026-12-01T04:04:35+00:00",
   "in_use": 1,
   "versions": [
     {
@@ -356,8 +356,17 @@
       "from": "way/1327061631",
       "to": "01a12f2e-bd5d-75f5-9512-ecdf37c79060",
       "build": "build-bldg-20261109-102422"
+    },
+    {
+      "at": "2026-12-01T04:04:35+00:00",
+      "by": "baojay",
+      "action": "bind",
+      "dataset": "vietnam",
+      "from": "01a12f2e-bd5d-75f5-9512-ecdf37c79060",
+      "to": "01a12f2e-bd5d-75f5-9512-ecdf37c79060",
+      "build": "build-bldg-20261201-035621"
     }
   ],
-  "dataset": "hanoi",
+  "dataset": "vietnam",
   "source_id": "way/1327061631"
 }

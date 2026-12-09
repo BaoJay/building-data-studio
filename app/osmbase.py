@@ -83,8 +83,9 @@ class Area:
 
 AREAS = {
     "hanoi": Area("hanoi", "Hà Nội", "VN", "VN-HN", (105.2, 20.5, 106.1, 21.45), (105.8522, 21.0285, 15.5)),
+    "vietnam": Area("vietnam", "Việt Nam", "VN", "VN", (102.1, 7.6, 115.0, 23.5), (106.7219, 10.7951, 15.5)),
 }
-DEFAULT_AREA = "hanoi"
+DEFAULT_AREA = "vietnam"
 
 
 def default_dir() -> Path:

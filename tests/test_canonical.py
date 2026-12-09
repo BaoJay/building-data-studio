@@ -361,3 +361,17 @@ def test_build_end_to_end_ids_and_landmarks(tmp_path, monkeypatch):
     report = build2["landmarks"]["report"][0]
     assert report["found"] is None and "giữ footprint" in report["warning"]
     assert ids2["way/2"] == landmark_id  # the kept footprint, under its landmark's source id
+
+
+def test_landmark_ids_of_an_imported_file(tmp_path):
+    import duckdb
+
+    parquet = tmp_path / "v28.parquet"
+    with duckdb.connect() as con:
+        con.execute(f"COPY (SELECT * FROM (VALUES ('id-a', 'way/1'), ('id-new', 'way/2'))"
+                    f" AS t(building_id, source_id)) TO '{parquet}' (FORMAT PARQUET)")
+        recs = [{"id": "a", "dataset": "vietnam", "building_id": "id-a", "source_id": "way/1"},
+                {"id": "b", "dataset": "vietnam", "building_id": "id-old", "source_id": "way/2"},  # id changed
+                {"id": "c", "dataset": "vietnam", "building_id": "id-gone", "source_id": "way/9"},  # not in file
+                {"id": "d", "dataset": "hanoi", "building_id": "id-a", "source_id": "way/1"}]  # other dataset
+        assert canonical.landmark_ids(con, parquet, recs, "vietnam") == {"a": "id-a", "b": "id-new"}

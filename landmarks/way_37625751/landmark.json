@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "id": "way_37625751",
-  "building_id": "01a12f2e-e5fe-7d6d-be2d-0f867c886cb0",
+  "building_id": "7195bff5-44e7-1a0a-8b5f-b82073e4e877",
   "name": "Lăng Bác",
   "link": "",
   "footprint": {
@@ -79,7 +79,7 @@
     "building_id": "way/37625751"
   },
   "created_at": "2026-10-26T14:54:17+07:00",
-  "updated_at": "2026-11-25T15:08:32+07:00",
+  "updated_at": "2026-12-01T04:04:35+00:00",
   "in_use": 1,
   "versions": [
     {
@@ -156,8 +156,17 @@
       "from": "way/37625751",
       "to": "01a12f2e-e5fe-7d6d-be2d-0f867c886cb0",
       "build": "build-bldg-20261125-150534"
+    },
+    {
+      "at": "2026-12-01T04:04:35+00:00",
+      "by": "baojay",
+      "action": "bind",
+      "dataset": "vietnam",
+      "from": "01a12f2e-e5fe-7d6d-be2d-0f867c886cb0",
+      "to": "7195bff5-44e7-1a0a-8b5f-b82073e4e877",
+      "build": "build-bldg-20261201-035621"
     }
   ],
-  "dataset": "hanoi",
+  "dataset": "vietnam",
   "source_id": "way/37625751"
 }

@@ -64,10 +64,46 @@ OSM_SOURCES = ("overpass", "file", "snapshot")
 MARGIN_DEG = 0.01  # sources are read a little beyond the area so its edges resolve like its middle
 OSM_ATTRIBUTION = "© OpenStreetMap contributors (ODbL)"
 
+MILESTONES_DIR = APP_DIR / "config" / "h3_milestones"
+M2_CSV = MILESTONES_DIR / "m2_hai_tuyen_hn_hy_hcm.csv"
+# The two corridors of Milestone 2, by the province (column tinh) of each cell.
+M2_ROUTES = {
+    "m2-hn-hy": ("Tuyến Hà Nội – Hưng Yên", ("Hà Nội", "Hưng Yên", "Ninh Bình")),
+    "m2-hcm": ("Tuyến TP.HCM – Bình Dương – BR-VT", ("TP.HCM", "Đồng Nai")),
+}
+
+
+def read_milestone_csv(path: Path) -> list[dict[str, str]]:
+    """Rows of a milestone CSV (one H3 cell per row, column h3_r8), in file order."""
+    with path.open(encoding="utf-8-sig", newline="") as fh:
+        rows = [r for r in csv.DictReader(fh) if (r.get("h3_r8") or "").strip()]
+    for r in rows:
+        r["h3_r8"] = r["h3_r8"].strip().lower()
+    return rows
+
+
+def route_of(tinh: str) -> str:
+    """The Milestone 2 corridor of a province, '' when it is in neither."""
+    return next((k for k, (_, provinces) in M2_ROUTES.items() if tinh in provinces), "")
+
+
+def _milestone2() -> dict[str, dict[str, Any]]:
+    if not M2_CSV.is_file():
+        return {}
+    rows = read_milestone_csv(M2_CSV)
+    out = {"m2": {"label": "Milestone 2 · Hai tuyến HN – Hưng Yên & TP.HCM", "area": "vietnam", "milestone": "M2",
+                  "cells": tuple(r["h3_r8"] for r in rows), "parts": tuple(M2_ROUTES)}}
+    for key, (label, _) in M2_ROUTES.items():
+        out[key] = {"label": f"Milestone 2 · {label}", "area": "vietnam", "milestone": "M2",
+                    "cells": tuple(r["h3_r8"] for r in rows if route_of(r.get("tinh", "")) == key)}
+    return out
+
+
 H3_PRESETS = {
     "hanoi-48": {
-        "label": "48 ô H3 r8 (release 25/11/2026)",
+        "label": "Milestone 1 · 48 ô Hà Nội (release 25/11/2026)",
         "area": "hanoi",
+        "milestone": "M1",
         "cells": (
             "88415cb4a1fffff 88415cb4a5fffff 88415cb4a9fffff 88415cb4adfffff 88415cb4e7fffff 88415cb5d3fffff "
             "88415cb5dbfffff 88415cb4e5fffff 88415cb4edfffff 88415cb425fffff 88415cb427fffff 88415cb42dfffff "
@@ -79,7 +115,15 @@ H3_PRESETS = {
             "8841436967fffff 8841436969fffff 884143696bfffff 8841436b27fffff 88415cb493fffff 88415cb49bfffff"
         ).split(),
     },
+    **_milestone2(),
 }
+
+
+def presets_for(area_key: str) -> dict[str, dict[str, Any]]:
+    """H3 presets a build of this area can use: its own, and every one for the whole country."""
+    return {k: v for k, v in H3_PRESETS.items() if area_key in (v["area"], "vietnam")}
+
+
 _H3_RE = re.compile(r"^[0-9a-f]{15}$")
 
 

@@ -386,8 +386,8 @@ def canonical_status(area_key: str = osmbase.DEFAULT_AREA) -> dict[str, Any]:
     out: dict[str, Any] = {
         "area": area.key, "label": area.label, "dir": str(canonical.area_dir(CANONICAL_DIR, area)),
         "dir_token": registry.register(CANONICAL_DIR), "ready": False, "job": None,
-        "presets": [{"key": k, "label": v["label"], "cells": len(v["cells"])} for k, v in canonical.H3_PRESETS.items()
-                    if v["area"] == area.key],
+        "presets": [{"key": k, "label": v["label"], "cells": len(v["cells"])}
+                    for k, v in canonical.presets_for(area.key).items()],
         "configs": list(canonical.conflation.CONFIGS), "tier_rules": list(canonical.buildingtier.RULES),
         "snapshots": {k: canonical.list_snapshots(CANONICAL_DIR, k, 3) for k in ("osm", "gob")},
         "registry": (canonical.area_dir(CANONICAL_DIR, area) / canonical.idregistry.FILE_NAME).is_file(),

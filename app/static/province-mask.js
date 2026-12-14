@@ -1,4 +1,4 @@
-// Province focus on /preview: the province picked is outlined in red and glows, the rest of the map
+// Province focus on /preview: the province picked is outlined in red, the rest of the map
 // is dimmed. In 2D a dark mask over the buildings does it; in 3D the extrusions stand above any
 // ground fill, so each building outside the province is also greyed through feature-state
 // ({outOf: "VN-HN"}), worked out here from its tile geometry (MapLibre's `within` skips polygons).
@@ -8,7 +8,6 @@
 
 const SRC = "province-focus";
 const MASK = "province-mask";
-const GLOW = "province-glow";
 const LINE = "province-line";
 const ROWS = 512;
 
@@ -136,13 +135,9 @@ export class ProvinceFocus {
     // Under the 3D buildings (they are greyed one by one), over the 2D ones (the mask dims them).
     if (!map.getLayer(MASK)) {
       map.addLayer({ id: MASK, type: "fill", source: SRC, filter: ["==", ["get", "kind"], "mask"],
-        paint: { "fill-color": "#140f0a", "fill-opacity": 0.55 } }, before);
+        paint: { "fill-color": "#000000", "fill-opacity": 0.4 } }, before); // outside at 60 % brightness
     }
-    const outline = ["all", ["==", ["get", "kind"], "outline"]];
-    if (!map.getLayer(GLOW)) {
-      map.addLayer({ id: GLOW, type: "line", source: SRC, filter: outline, layout: { "line-join": "round" },
-        paint: { "line-color": "#ff3b30", "line-width": ["interpolate", ["linear"], ["zoom"], 6, 8, 14, 22], "line-blur": ["interpolate", ["linear"], ["zoom"], 6, 6, 14, 14], "line-opacity": 0.6 } });
-    }
+    const outline = ["==", ["get", "kind"], "outline"];
     if (!map.getLayer(LINE)) {
       map.addLayer({ id: LINE, type: "line", source: SRC, filter: outline, layout: { "line-join": "round" },
         paint: { "line-color": "#e5191b", "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1.8, 14, 3.2] } });
@@ -151,7 +146,7 @@ export class ProvinceFocus {
 
   /** Keeps the outline over layers added after it (landmarks, H3 …). */
   raise() {
-    [GLOW, LINE].forEach((id) => { if (this.map.getLayer(id)) this.map.moveLayer(id); });
+    if (this.map.getLayer(LINE)) this.map.moveLayer(LINE);
   }
 
   /** The paint expression of a building colour: grey once outside the province. */

@@ -519,7 +519,7 @@ Cả lượt convert có bóng (mọi building) mất khoảng 4,5 phút, RAM đ
 
 ### Khoanh vùng tỉnh thành
 
-Ô **Vùng tỉnh thành** trong panel trái của trang xem 3D chọn một trong 34 tỉnh: bản đồ zoom tới tỉnh, viền đỏ phát sáng quanh ranh giới, phần ngoài tỉnh phủ tối. Ở 2D lớp phủ làm tối luôn building bên ngoài. Ở 3D, building ngoài tỉnh chuyển xám (xét theo tâm bbox như khi gán tỉnh), cần tile có cột id (`building_id`, `id` hoặc `osm_id`). Tỉnh đang chọn nằm trong URL (`?province=VN-HN`), nên link từ báo cáo mở đúng tỉnh đó. Chọn **Không chọn** để bỏ khoanh vùng.
+Ô **Vùng tỉnh thành** trong panel trái của trang xem 3D chọn một trong 34 tỉnh: bản đồ zoom tới tỉnh, viền đỏ quanh ranh giới, phần ngoài tỉnh phủ tối nhẹ (còn khoảng 60% độ sáng). Ở 2D lớp phủ làm tối luôn building bên ngoài. Ở 3D, building ngoài tỉnh chuyển xám (xét theo tâm bbox như khi gán tỉnh), cần tile có cột id (`building_id`, `id` hoặc `osm_id`). Tỉnh đang chọn nằm trong URL (`?province=VN-HN`), nên link từ báo cáo mở đúng tỉnh đó. Chọn **Không chọn** để bỏ khoanh vùng.
 
 ### Bay quanh toà cao nhất
 

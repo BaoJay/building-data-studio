@@ -319,7 +319,7 @@ async function main() {
 }
 
 // ------------------------------------------------------------------ province focus
-// Pick one of the 34 provinces: red glowing outline, the rest dimmed, in 2D and 3D (province-mask.js).
+// Pick one of the 34 provinces: red outline, the rest dimmed, in 2D and 3D (province-mask.js).
 // Kept in the URL (?province=VN-HN) so a link from the report opens on it.
 function provinceGrey() {
   return mapTheme() === "dark" ? "#4a4540" : "#a49d90";

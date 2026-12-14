@@ -1088,6 +1088,16 @@ async def h3_presets(request: Request) -> Response:
     return JSONResponse({"presets": h3grid.presets()})
 
 
+async def provinces_geojson(request: Request) -> Response:
+    """The 34 province outlines (app.provinces) for the province picker of /preview; 404 without the file."""
+    from . import provinces
+
+    if not provinces.available():
+        return _error("Chưa có file ranh giới tỉnh: chạy `python -m app.provinces fetch`.", 404)
+    return FileResponse(provinces.PROVINCES_FILE, media_type="application/geo+json",
+                        headers={"Cache-Control": "no-cache"})
+
+
 async def _in_thread(fn, *args):
     import anyio.to_thread
 
@@ -1122,6 +1132,7 @@ routes = [
     Route("/api/h3/grid", h3_grid),
     Route("/api/h3/cells", h3_cells, methods=["POST"]),
     Route("/api/h3/presets", h3_presets),
+    Route("/api/provinces", provinces_geojson),
     Route("/api/building", building_footprint),
     Route("/api/status", building_status, methods=["GET", "POST"]),
     Route("/api/status/export", export_status),

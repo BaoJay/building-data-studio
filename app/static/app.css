@@ -696,3 +696,17 @@ input[type="range"] { accent-color: var(--accent); width: 100%; margin: 0; }
 .h3-milestone[hidden] { display: none; }
 .h3-milestone select { width: 100%; }
 #h3Hover { white-space: pre-line; }
+
+/* Report by province: the picker, the overview (click a row, sort by a column) */
+.province-pick { max-width: 360px; margin-top: var(--space-4); }
+.province-table tbody tr { cursor: pointer; }
+.province-table tbody tr.active td { background: var(--accent-soft); }
+.province-table tbody tr.active td:first-child { box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; }
+.province-table th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
+.province-table th[data-sort]:hover { color: var(--ink); }
+.province-table th[data-dir="desc"]::after { content: " ↓"; }
+.province-table th[data-dir="asc"]::after { content: " ↑"; }
+.province-title { margin: var(--space-6) 0 0; font: 600 18px/24px var(--font-sans); }
+.province-table th { letter-spacing: 0.04em; }
+.province-table th, .province-table td { padding: 6px 8px; }
+.tbl-wrap.scroll-y:has(.province-table) { max-height: 440px; }

@@ -30,7 +30,7 @@ const DEFAULTS = {
   decimals: 1, tiles_layer: "buildings", minzoom: 13, maxzoom: 15, drop: "drop-densest", extend_zooms: true,
   simplification: "", max_tile_kb: 500, shared_borders: false, attribution: "", makevalid: false, keep_temp: false,
   shadows: false, shadow_min_height: 0, tier_enabled: true, tier_osm_tags: "",
-  small_on: false, small_m2: 10,
+  small_on: false, small_m2: 10, by_province: true,
 };
 
 const state = {
@@ -857,6 +857,7 @@ function renderOptions(p) {
       <legend>Báo cáo</legend>
       <span class="hint">Thống kê chiều cao theo các cột phân loại:</span>
       <div class="checklist" id="catList"></div>
+      <label class="check">${chk("by_province", pr.by_province)} Phân tích theo tỉnh thành (34 tỉnh, gán theo vị trí footprint)</label>
       <label class="check">${chk("small_on", pr.small_on)} Tỉ lệ footprint dưới ${num("small_m2", pr.small_m2, 'min="0.1" step="any" style="width:6em"')} m²</label>
       <label class="check">${chk("keep_temp", pr.keep_temp)} Giữ file tạm sau khi chạy (để debug)</label>
     </fieldset>
@@ -971,7 +972,7 @@ function collectConfig() {
     attribution: val("attribution"), makevalid: el.makevalid.checked, keep_temp: el.keep_temp.checked,
     shadows: el.shadows.checked, shadow_min_height: numv("shadow_min_height") || 0,
     tier_enabled: el.tier_enabled.checked, tier_osm_tags: val("tier_osm_tags"),
-    small_on: el.small_on.checked, small_m2: numv("small_m2"),
+    small_on: el.small_on.checked, small_m2: numv("small_m2"), by_province: el.by_province.checked,
   };
   const config = {
     input: { path: p.path, layer: p.layer, geom_column: el.geom_column ? val("geom_column") : null, src_crs: el.src_crs ? val("src_crs") : null },
@@ -992,7 +993,7 @@ function collectConfig() {
       shadow_min_height: prefs.shadow_min_height,
     },
     report: { category_cols: $$('input[name="cat"]:checked').map((c) => c.value), id_col: val("id_col") || null,
-      small_m2: prefs.small_on && prefs.small_m2 > 0 ? prefs.small_m2 : null },
+      small_m2: prefs.small_on && prefs.small_m2 > 0 ? prefs.small_m2 : null, by_province: prefs.by_province },
     tier: { enabled: prefs.tier_enabled, osm_tags: prefs.tier_osm_tags || null },
   };
   return { config, prefs };
@@ -1127,14 +1128,119 @@ function renderOutputs(job) {
 
 // ------------------------------------------------------------------ report
 function renderReport(job) {
-  const r = job.report;
+  $("#reportCard").hidden = false;
+  const pv = job.report.provinces;
+  if (!pv) { $("#report").innerHTML = reportBody(job, job.report); bindCopy(); return; }
+  // Keep the province picked while the job polls (the report is redrawn when the job ends).
+  const keep = state.reportProvince?.job === job.id ? state.reportProvince.value : "";
+  $("#report").innerHTML = provinceOverview(job, pv) + `<div id="reportBody"></div>`;
+  const sel = $("#provinceSel");
+  const show = (value) => {
+    sel.value = value;
+    state.reportProvince = { job: job.id, value };
+    const item = value === "" ? null : pv.items.find((it) => provinceKey(it) === value);
+    // A province's report carries its own figures; accounting, tiles and schema stay the whole file's.
+    const r = item ? { ...job.report, ...item.report, building_tier: null, provinces: null } : job.report;
+    $("#reportBody").innerHTML = (item ? `<h3 class="province-title">${esc(provinceLabel(item))}${item.code ? ` <span class="hint mono">${esc(item.code)}</span>` : ""}</h3>` : "")
+      + reportBody(job, r, item);
+    $$("#provinceTable tr[data-prov]").forEach((tr) => tr.classList.toggle("active", tr.dataset.prov === value));
+    bindCopy();
+  };
+  sel.addEventListener("change", () => show(sel.value));
+  $$("#provinceTable tr[data-prov]").forEach((tr) => tr.addEventListener("click", (e) => {
+    if (e.target.closest("a")) return;
+    show(tr.dataset.prov);
+    $("#reportBody").scrollIntoView({ behavior: "smooth", block: "start" });
+  }));
+  $$("#provinceTable th[data-sort]").forEach((th) => th.addEventListener("click", () => sortProvinceTable(th)));
+  show(pv.items.some((it) => provinceKey(it) === keep) ? keep : "");
+}
+
+const provinceKey = (it) => (it.value == null ? "__none__" : it.value);
+const provinceLabel = (it) => (it.value == null ? "Ngoài 34 tỉnh" : it.value);
+
+// One row per province with its headline figures, and the picker that switches the report below.
+function provinceOverview(job, pv) {
+  const pm = job.outputs.pmtiles;
+  const rows = pv.items.map((it) => {
+    const r = it.report;
+    const h = r.height;
+    const def = h?.by_source.find((s) => s.src === "default");
+    const ov = r.overlap;
+    return { it, total: r.total, real: h?.real_pct, def: h ? (def?.pct ?? 0) : null, out: h?.outlier_count,
+      med: h?.stats.median, max: h?.stats.max, small: ov?.small?.pct, ovl: ov?.ratio_pct };
+  });
+  const maxTotal = Math.max(...rows.map((x) => x.total), 1);
+  const hasH = rows.some((x) => x.real != null);
+  const hasSmall = rows.some((x) => x.small != null);
+  const hasOv = rows.some((x) => x.ovl != null);
+  const pct = (v) => (v == null ? "—" : `${fmtNum(v, 2)}%`);
+  const col = (key, label, tip, show = true) => (show ? `<th class="n" data-sort="${key}" title="${esc(tip)}">${label}</th>` : "");
+  const smallM2 = rows.find((x) => x.it.report.overlap?.small)?.it.report.overlap.small.below_m2;
+  const head = `<tr><th data-sort="name">Tỉnh / thành</th>${col("total", "Building", "Số building trong tỉnh")}`
+    + col("real", "% cao thực", "Có chiều cao từ cột chiều cao hoặc số tầng (không phải mặc định)", hasH)
+    + col("def", "% mặc định", "Chiều cao gán mặc định (h_src = default)", hasH)
+    + col("out", "Outlier", "Giá trị gốc ngoài khoảng hợp lệ", hasH)
+    + col("med", "Trung vị m", "height_m trung vị", hasH) + col("max", "Max m", "height_m cao nhất", hasH)
+    + col("small", `% &lt; ${smallM2 ?? ""} m²`, "Tỉ lệ footprint nhỏ hơn ngưỡng (thường là rác)", hasSmall)
+    + col("ovl", "% chồng", "Σ diện tích giao từng cặp / Σ diện tích footprint", hasOv) + "<th></th></tr>";
+  const body = rows.map((x) => {
+    const b = x.it.report;
+    const map = pm && x.it.code ? `<a class="btn small" href="${previewUrl(pm.token, { name: pm.name, province: x.it.code })}" target="_blank" rel="noopener">Bản đồ</a>` : "";
+    const cell = (key, v, text, show = true) => (show ? `<td class="n" data-v="${v ?? ""}">${text}</td>` : "");
+    return `<tr data-prov="${esc(provinceKey(x.it))}">
+      <td data-v="${esc(provinceLabel(x.it))}">${x.it.value == null ? '<span class="hint">Ngoài 34 tỉnh</span>' : esc(x.it.value)}</td>
+      <td class="n" data-v="${x.total}"><span class="inbar" style="width:${Math.max(2, (60 * x.total) / maxTotal)}px"></span>${fmtInt(x.total)}</td>
+      ${cell("real", x.real, pct(x.real), hasH)}${cell("def", x.def, pct(x.def), hasH)}${cell("out", x.out, x.out == null ? "—" : fmtInt(x.out), hasH)}
+      ${cell("med", x.med, fmtNum(x.med), hasH)}${cell("max", x.max, fmtNum(x.max), hasH)}
+      ${cell("small", x.small, pct(x.small), hasSmall)}${cell("ovl", x.ovl, x.ovl == null ? "—" : `${fmtNum(x.ovl, 3)}%`, hasOv)}
+      <td>${map}</td></tr>`;
+  }).join("");
+  const options = pv.items.map((it) => `<option value="${esc(provinceKey(it))}">${esc(provinceLabel(it))} · ${fmtInt(it.report.total)}</option>`).join("");
+  const note = `${pv.count} tỉnh có dữ liệu · gán theo tâm footprint vào ranh giới 34 tỉnh${pv.source ? ` (${pv.source})` : ""}`
+    + (pv.unassigned ? ` · ${fmtInt(pv.unassigned)} building ngoài mọi tỉnh` : "") + " · bấm một dòng để xem chi tiết, bấm tiêu đề cột để sắp xếp";
+  return `<label class="field province-pick"><span>Phạm vi báo cáo</span><select id="provinceSel"><option value="">Toàn bộ file · ${fmtInt(job.report.total)}</option>${options}</select></label>`
+    + section("Chất lượng theo tỉnh thành", note, `<div class="tbl-wrap scroll-y"><table id="provinceTable" class="province-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`);
+}
+
+function sortProvinceTable(th) {
+  const table = th.closest("table");
+  const idx = [...th.parentNode.children].indexOf(th);
+  const desc = th.dataset.dir !== "desc";
+  $$("th", table).forEach((x) => delete x.dataset.dir);
+  th.dataset.dir = desc ? "desc" : "asc";
+  const tbody = table.tBodies[0];
+  const val = (tr) => tr.children[idx].dataset.v ?? "";
+  const rows = [...tbody.rows].sort((a, b) => {
+    const [x, y] = [val(a), val(b)];
+    const num = x !== "" && y !== "" && !Number.isNaN(Number(x)) && !Number.isNaN(Number(y));
+    if (x === "" || y === "") return x === y ? 0 : x === "" ? 1 : -1; // blanks last either way
+    const c = num ? Number(x) - Number(y) : x.localeCompare(y, "vi");
+    return desc ? -c : c;
+  });
+  rows.forEach((tr) => tbody.appendChild(tr));
+}
+
+function bindCopy() {
+  $$("#report [data-copy]").forEach((b) => b.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(b.dataset.copy);
+      b.textContent = "Đã copy";
+      setTimeout(() => { b.textContent = "Copy lat,long"; }, 1500);
+    } catch {
+      window.prompt("Trình duyệt chặn clipboard, copy thủ công:", b.dataset.copy);
+    }
+  }));
+}
+
+// The report sections of the whole file, or of one province (`item`).
+function reportBody(job, r, item = null) {
   const h = r.height;
   const pm = job.outputs.pmtiles;
   const acc = r.accounting || {};
   const idCol = r.id_col || null;
-  $("#reportCard").hidden = false;
 
-  let html = `<div class="kpis">${kpi("Tổng building", fmtInt(r.total))}`;
+  let html = `<div class="kpis">${kpi(item ? "Building trong tỉnh" : "Tổng building", fmtInt(r.total), item ? `${fmtNum((100 * r.total) / (job.report.total || 1), 2)}% cả file` : "")}`;
   if (h) {
     html += kpi("Có chiều cao thực", fmtInt(h.real_count), `${fmtNum(h.real_pct, 2)}% · từ cột chiều cao/số tầng`)
       + kpi("Outlier", fmtInt(h.outlier_count), "giá trị gốc ngoài khoảng hợp lệ")
@@ -1146,8 +1252,9 @@ function renderReport(job) {
   const flow = [`Input ${fmtInt(acc.input_count)}`, `GPKG ${fmtInt(acc.normalized_count)}`];
   if (acc.pmtiles_features != null) flow.push(`PMTiles ${fmtInt(acc.pmtiles_features)} feature`);
   const tiles = r.pmtiles;
-  html += `<p class="accounting">Đối soát: ${flow.join(" → ")}${acc.filtered_out ? ` · lọc bỏ ${fmtInt(acc.filtered_out)}` : ""}${acc.has_parts != null ? ` · ${fmtInt(acc.has_parts)} toà có khối con, ${fmtInt(acc.is_part)} khối con` : ""}${tiles ? ` · ${fmtInt(tiles.addressed_tiles)} tile z${tiles.minzoom}–${tiles.maxzoom}, ${fmtBytes(tiles.size_bytes)}${tiles.verified ? " · verify OK" : ""}` : ""}${r.shadows ? ` · layer bóng ${fmtInt(r.shadows.features)} polygon z${r.shadows.minzoom}–${r.shadows.maxzoom}, ${fmtBytes(r.shadows.tiles_bytes)}` : ""}</p>`;
-  if (r.tile_schema) html += schemaReport(r.tile_schema);
+  if (!item) html += `<p class="accounting">Đối soát: ${flow.join(" → ")}${acc.filtered_out ? ` · lọc bỏ ${fmtInt(acc.filtered_out)}` : ""}${acc.has_parts != null ? ` · ${fmtInt(acc.has_parts)} toà có khối con, ${fmtInt(acc.is_part)} khối con` : ""}${tiles ? ` · ${fmtInt(tiles.addressed_tiles)} tile z${tiles.minzoom}–${tiles.maxzoom}, ${fmtBytes(tiles.size_bytes)}${tiles.verified ? " · verify OK" : ""}` : ""}${r.shadows ? ` · layer bóng ${fmtInt(r.shadows.features)} polygon z${r.shadows.minzoom}–${r.shadows.maxzoom}, ${fmtBytes(r.shadows.tiles_bytes)}` : ""}</p>`;
+  if (r.tile_schema && !item) html += schemaReport(r.tile_schema);
+  if (item && pm && item.code) html += `<div class="out-actions"><a class="btn small primary" href="${previewUrl(pm.token, { name: pm.name, province: item.code })}" target="_blank" rel="noopener">Xem ${esc(item.value)} trên bản đồ 3D</a></div>`;
 
   if (h) {
     html += section("Phân bố height_m", "số building theo khoảng chiều cao", hbars(h.histogram.map((b) => ({ label: b.label, count: b.count, pct: b.pct }))));
@@ -1172,7 +1279,7 @@ function renderReport(job) {
 
   if (h) {
     html += section(`Outlier (${fmtInt(h.outlier_count)})`, "giá trị gốc ngoài khoảng hợp lệ — cần kiểm tra lại dữ liệu nguồn", featureTable(r.outliers, pm, idCol, true));
-    html += section("Cao nhất (hợp lệ)", "top 20 theo height_m", featureTable(r.tallest, pm, idCol, false));
+    html += section("Cao nhất (hợp lệ)", `top ${r.tallest.length} theo height_m`, featureTable(r.tallest, pm, idCol, false));
   }
   const ov = r.overlap;
   if (ov) {
@@ -1184,16 +1291,7 @@ function renderReport(job) {
   if (r.building_tier) html += tierReport(r.building_tier);
   const md = job.outputs.report_md;
   if (md) html += `<div class="out-actions"><a class="btn small" href="/api/files/${esc(md.token)}?download=1" download>Tải báo cáo .md</a><a class="btn small" href="/api/files/${esc(job.outputs.report_json.token)}?download=1" download>Tải báo cáo .json</a></div>`;
-  $("#report").innerHTML = html;
-  $$("#report [data-copy]").forEach((b) => b.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(b.dataset.copy);
-      b.textContent = "Đã copy";
-      setTimeout(() => { b.textContent = "Copy lat,long"; }, 1500);
-    } catch {
-      window.prompt("Trình duyệt chặn clipboard, copy thủ công:", b.dataset.copy);
-    }
-  }));
+  return html;
 }
 
 // [B-05] Building Tier v2: counts by tier, basis, height_class and QC flag.

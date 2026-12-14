@@ -369,3 +369,27 @@ def test_building_tier_v2(tmp_path: Path) -> None:
     assert tier["counts"] == {"": 1, "T1": 1, "T2": 2, "T3": 2}
     cats = {c["column"]: {r["value"]: r["count"] for r in c["rows"]} for c in result["report"]["categories"]}
     assert cats["building_tier"]["T2"] == 2  # the report reads the new values, not the input's
+
+
+def test_report_by_province(tmp_path: Path) -> None:
+    # Two in Hà Nội (they overlap), one in TP.HCM, one far out at sea (no province within 2 km).
+    shapes = [("H1", _box(105.8500, 21.0300, 0.0005, 0.0005)), ("H2", _box(105.85025, 21.0300, 0.0005, 0.0005)),
+              ("S1", _box(106.7000, 10.7700, 0.0005, 0.0005)), ("SEA", _box(110.5000, 12.0000, 0.0005, 0.0005))]
+    src = tmp_path / "prov.geojson"
+    src.write_text(json.dumps({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"building_id": b, "height_m": 12.0},
+         "geometry": {"type": "Polygon", "coordinates": c}} for b, c in shapes]}), encoding="utf-8")
+    cfg = _config(src, tmp_path / "out", output={"pmtiles": False}, parts={"enabled": False},
+                  height={"prov_col": None}, report={"category_cols": [], "small_m2": 10, "by_province": True})
+    result = _run(cfg)
+    with closing(sqlite3.connect(result["outputs"]["gpkg"]["path"])) as conn:
+        got = dict(conn.execute('SELECT building_id, province FROM "buildings"'))
+    assert got == {"H1": "Hà Nội", "H2": "Hà Nội", "S1": "Hồ Chí Minh", "SEA": None}
+    pv = result["report"]["provinces"]
+    assert (pv["count"], pv["unassigned"]) == (2, 1)
+    items = {it["value"]: it for it in pv["items"]}
+    assert [it["value"] for it in pv["items"]] == ["Hà Nội", "Hồ Chí Minh", None]  # largest first, none last
+    assert items["Hà Nội"]["code"] == "VN-HN" and items["Hà Nội"]["report"]["total"] == 2
+    assert items["Hà Nội"]["report"]["overlap"]["pairs"] == 1
+    assert items["Hồ Chí Minh"]["report"]["overlap"]["pairs"] == 0
+    assert "## Theo tỉnh thành (2 tỉnh có dữ liệu)" in Path(result["outputs"]["report_md"]["path"]).read_text(encoding="utf-8")

@@ -8,6 +8,7 @@ import { COMPASS, basemapStyle, bindBasemapControls, initBasemap, loadVmapPreset
 import { flyHome, runTour, tallest } from "/static/tour.js";
 import { BuildingEdges } from "/static/building-edges.js";
 import { bindH3, ensureH3Layers, h3OnClick } from "/static/h3-layer.js";
+import { ProvinceFocus } from "/static/province-mask.js";
 
 
 // height_m is the height the convert writes; h_m is the one of files written before it.
@@ -23,6 +24,8 @@ const landmark = { ws: null, failed: false };
 // URL (?lm3d=) so a link opens on the same comparison.
 state.lmView = landmarkView(params.get("lm3d"));
 const LMK_LOD1 = "lmk-lod1";  // the see-through LoD1 boxes over the models ("both")
+// The province in focus (province-mask.js), created once the map has loaded.
+const province = { focus: null };
 
 // ------------------------------------------------------------------ shadows (prototype)
 // Ground shadows precomputed on the server (app/shadows.py) for the area around the view,
@@ -245,7 +248,9 @@ async function main() {
   const hasCenter = params.has("lon") && params.has("lat");
   const center = hasCenter ? [Number(params.get("lon")), Number(params.get("lat"))] : base?.view.center || [header.centerLon, header.centerLat];
   const zoom = hasCenter ? Number(params.get("z") || 17) : base?.view.zoom || Math.max(header.centerZoom, header.minZoom + 1);
-  const bldgSource = { type: "vector", url: `pmtiles://${url}`, attribution: meta.attribution || "" };
+  // Buildings carry their id as feature id: the province focus greys them one by one (feature-state).
+  const promoteId = Object.fromEntries((meta.vector_layers || []).map((l) => [l.id, [state.idCol, "building_id", "id", "osm_id"].find((a) => a && a in (l.fields || {}))]).filter(([, a]) => a));
+  const bldgSource = { type: "vector", url: `pmtiles://${url}`, attribution: meta.attribution || "", ...(Object.keys(promoteId).length ? { promoteId } : {}) };
 
   state.changes = await fetchOk(`/api/status?f=${encodeURIComponent(token)}`).then((r) => r.json()).then((d) => d.changes, () => ({}));
   const map = await createMap({ center, zoom, pitch: 55, bearing: -15 }, bldgSource, ["bldg-3d", "bldg-2d"]);
@@ -255,6 +260,7 @@ async function main() {
     updateZoomUI(map);
     openWorkspace(map);
     bindH3(map);
+    bindProvince(map, Object.keys(promoteId).length > 0);
   });
   map.on("zoom", () => updateZoomUI(map));
   map.on("moveend", () => updateZoomUI(map));
@@ -278,7 +284,16 @@ async function main() {
 
   // Picking the mobile basemap also switches the buildings to the mobile look. A switch made
   // before the first "load" leaves the building layers to selectLayer (no layer chosen yet).
-  bindBasemapControls(map, () => bldgSource, () => { if (!state.layer) return; addBuildingLayers(map); applyStyle(map); landmark.ws?.ensureLayers(); ensureH3Layers(); }, (key) => {
+  bindBasemapControls(map, () => bldgSource, () => {
+    if (!state.layer) return;
+    addBuildingLayers(map);
+    province.focus?.ensureLayers();
+    province.focus?.reset();
+    applyStyle(map);
+    landmark.ws?.ensureLayers();
+    ensureH3Layers();
+    province.focus?.raise();
+  }, (key) => {
     if (key === "vmap" && $("#colorSel").querySelector('option[value="mobile"]')) {
       state.colorBy = "mobile";
       $("#colorSel").value = "mobile";
@@ -290,7 +305,7 @@ async function main() {
     syncShadows(map);
   });
   map.on("moveend", () => syncShadows(map));
-  $("#layerSel").addEventListener("change", (e) => selectLayer(map, meta, e.target.value));
+  $("#layerSel").addEventListener("change", (e) => { selectLayer(map, meta, e.target.value); province.focus?.reset(); });
   $("#colorSel").addEventListener("change", (e) => { state.colorBy = e.target.value; applyStyle(map); });
   $("#threeD").addEventListener("change", () => applyStyle(map));
   $("#lmViewSeg").addEventListener("click", (e) => {
@@ -301,6 +316,43 @@ async function main() {
   $("#collapseBtn").addEventListener("click", () => setPanelCollapsed(!$("#panel").classList.contains("collapsed")));
   bindDrawer(map);
   bindTour(map);
+}
+
+// ------------------------------------------------------------------ province focus
+// Pick one of the 34 provinces: red glowing outline, the rest dimmed, in 2D and 3D (province-mask.js).
+// Kept in the URL (?province=VN-HN) so a link from the report opens on it.
+function provinceGrey() {
+  return mapTheme() === "dark" ? "#4a4540" : "#a49d90";
+}
+
+async function bindProvince(map, hasIds) {
+  const focus = new ProvinceFocus(map, { source: "bldg", layer: () => state.layer, beforeLayer: "bldg-3d",
+    onChange: (f) => {
+      const q = new URLSearchParams(location.search);
+      if (f) q.set("province", f.properties.code); else q.delete("province");
+      history.replaceState(null, "", `${location.pathname}?${q}`);
+      $("#provinceSel").value = f ? f.properties.code : "";
+      $("#provinceNote").textContent = !f ? "" : `${f.properties.full_name} · ${f.properties.code}. Building hiện từ z${state.minzoom}.`
+        + (hasIds ? "" : " Tile không có cột id nên ở 3D building ngoài tỉnh không làm xám được.");
+      applyStyle(map);
+      focus.raise();
+    } });
+  let list;
+  try {
+    list = await focus.provinces();
+  } catch (e) {
+    console.warn("Không tải được ranh giới tỉnh:", e.message);
+    return;
+  }
+  province.focus = focus;
+  const sorted = [...list].sort((a, b) => a.properties.name.localeCompare(b.properties.name, "vi"));
+  $("#provinceSel").innerHTML = `<option value="">— Không chọn —</option>`
+    + sorted.map((f) => `<option value="${esc(f.properties.code)}">${esc(f.properties.name)}</option>`).join("");
+  $("#provinceControls").hidden = false;
+  $("#provinceSel").addEventListener("change", (e) => focus.select(e.target.value || null).catch((err) => toast(err.message)));
+  const start = params.get("province");
+  // A link with its own view (lon/lat from a report row) keeps it; else the view fits the province.
+  if (start) await focus.select(start, { fit: !(params.has("lon") && params.has("lat")) }).catch((err) => toast(err.message));
 }
 
 // ------------------------------------------------------------------ tour of the tallest
@@ -728,7 +780,7 @@ function applyStyle(map) {
   // The mobile look is translucent (as in the app); the QA colourings stay near-opaque.
   const mobile = state.colorBy === "mobile" ? mobileBuilding() : null;
 
-  map.setPaintProperty("bldg-3d", "fill-extrusion-color", expr);
+  map.setPaintProperty("bldg-3d", "fill-extrusion-color", province.focus ? province.focus.color(expr, provinceGrey()) : expr);
   map.setPaintProperty("bldg-3d", "fill-extrusion-height", height);
   map.setPaintProperty("bldg-3d", "fill-extrusion-base", base);
   map.setPaintProperty("bldg-3d", "fill-extrusion-opacity", mobile ? mobile.opacity : 0.92);

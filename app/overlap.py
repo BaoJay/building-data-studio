@@ -18,6 +18,7 @@ from .probe import quote_ident as q
 
 MIN_OVERLAP_M2 = 1.0  # smaller intersections are drawing / snapping noise
 TOP_LIMIT = 50
+GROUP_TOP_LIMIT = 20  # per province
 
 
 def _m2(area_deg2: str, lat: str) -> str:
@@ -25,12 +26,14 @@ def _m2(area_deg2: str, lat: str) -> str:
     return f"({area_deg2}) * 12308520000.0 * COS(RADIANS({lat}))"
 
 
-def pairs_sql(table: str, geom: str, has_is_part: bool) -> str:
+def pairs_sql(table: str, geom: str, has_is_part: bool, group_col: str | None = None) -> str:
+    """Overlapping pairs; with group_col each pair also carries A's group (`ga`), the province it counts in."""
     t, g, rt = q(table), q(geom), q(f"rtree_{table}_{geom}")
+    group = f"A.{q(group_col)} AS ga, " if group_col else ""
     lat = "(r1.miny + r1.maxy) / 2"
     parts = 'AND NOT coalesce(A."is_part", 0) AND NOT coalesce(B."is_part", 0) ' if has_is_part else ""
     return (
-        "SELECT * FROM (SELECT r1.id AS a, r2.id AS b, "
+        f"SELECT * FROM (SELECT {group}r1.id AS a, r2.id AS b, "
         f"{_m2(f'ST_Area(ST_Intersection(A.{g}, B.{g}))', lat)} AS i, "
         f"{_m2(f'ST_Area(A.{g})', lat)} AS a_m2, {_m2(f'ST_Area(B.{g})', lat)} AS b_m2, "
         "(r1.minx + r1.maxx) / 2 AS ax, (r1.miny + r1.maxy) / 2 AS ay, "
@@ -42,11 +45,15 @@ def pairs_sql(table: str, geom: str, has_is_part: bool) -> str:
     )
 
 
-def total_sql(table: str, geom: str, has_is_part: bool, small_m2: float | None = None) -> str:
+def total_sql(table: str, geom: str, has_is_part: bool, small_m2: float | None = None,
+              group_col: str | None = None) -> str:
+    """Σ area, count (and count below small_m2): one row, or one per value of group_col (column `grp`)."""
     g = q(geom)
     where = 'WHERE NOT coalesce("is_part", 0)' if has_is_part else ""
     area = _m2(f'ST_Area({g})', f'(ST_MinY({g}) + ST_MaxY({g})) / 2')
     small = f", SUM(CASE WHEN {area} < {float(small_m2)} THEN 1 ELSE 0 END) AS small" if small_m2 else ""
+    if group_col:
+        return f"SELECT {q(group_col)} AS grp, SUM({area}) AS m2, COUNT(*) AS n{small} FROM {q(table)} {where} GROUP BY 1"
     return f"SELECT SUM({area}) AS m2, COUNT(*) AS n{small} FROM {q(table)} {where}"
 
 
@@ -58,21 +65,40 @@ def _query_csv(gpkg: Path, sql: str, out: Path, run: Callable[[list[str]], None]
 
 
 def overlap_section(gpkg: Path, table: str, geom: str, id_col: str | None, work: Path,
-                    run: Callable[[list[str]], None], small_m2: float | None = None) -> dict[str, Any]:
+                    run: Callable[[list[str]], None], small_m2: float | None = None,
+                    group_col: str | None = None) -> dict[str, Any]:
+    """The overlap section; with group_col also `groups`: {value: section} (a pair counts in A's group,
+    a NULL value is the key None)."""
     with closing(tools.connect_ro(gpkg)) as conn:
-        has_is_part = "is_part" in {r[1] for r in conn.execute(f"PRAGMA table_info({q(table)})")}
-    total = _query_csv(gpkg, total_sql(table, geom, has_is_part, small_m2), work / "overlap_total.csv", run)[0]
-    pairs = _query_csv(gpkg, pairs_sql(table, geom, has_is_part), work / "overlap_pairs.csv", run)
-    section = summarize(pairs, float(total["m2"] or 0), int(total["n"] or 0),
-                        lambda fids: _ids(gpkg, table, id_col, fids), id_col, has_is_part)
-    if small_m2:
-        n, small = section["footprints"], int(float(total["small"] or 0))
-        section["small"] = {"below_m2": small_m2, "count": small, "pct": round(100 * small / n, 2) if n else 0.0}
+        columns = {r[1] for r in conn.execute(f"PRAGMA table_info({q(table)})")}
+    has_is_part = "is_part" in columns
+    group_col = group_col if group_col in columns else None
+    totals = _query_csv(gpkg, total_sql(table, geom, has_is_part, small_m2, group_col), work / "overlap_total.csv", run)
+    pairs = _query_csv(gpkg, pairs_sql(table, geom, has_is_part, group_col), work / "overlap_pairs.csv", run)
+    ids = lambda fids: _ids(gpkg, table, id_col, fids)
+
+    def one(rows: list[dict[str, str]], total: list[dict[str, str]], top: int) -> dict[str, Any]:
+        m2 = sum(float(t["m2"] or 0) for t in total)
+        n = sum(int(t["n"] or 0) for t in total)
+        sec = summarize(rows, m2, n, ids, id_col, has_is_part, top)
+        if small_m2:
+            small = sum(int(float(t.get("small") or 0)) for t in total)
+            sec["small"] = {"below_m2": small_m2, "count": small, "pct": round(100 * small / n, 2) if n else 0.0}
+        return sec
+
+    section = one(pairs, totals, TOP_LIMIT)
+    if group_col:
+        by_group: dict[str | None, list[dict[str, str]]] = {}
+        for p in pairs:
+            by_group.setdefault(p["ga"] or None, []).append(p)
+        section["groups"] = {(t["grp"] or None): one(by_group.get(t["grp"] or None, []), [t], GROUP_TOP_LIMIT)
+                             for t in totals}
     return section
 
 
 def summarize(pairs: list[dict[str, str]], total_m2: float, footprints: int,
-              ids: Callable[[set[int]], dict[int, Any]], id_col: str | None, parts_excluded: bool) -> dict[str, Any]:
+              ids: Callable[[set[int]], dict[int, Any]], id_col: str | None, parts_excluded: bool,
+              top_limit: int = TOP_LIMIT) -> dict[str, Any]:
     """Aggregate the pair rows into the ratio and the worst footprints (by % of their area overlapped)."""
     per: dict[int, dict[str, Any]] = {}
     overlap_m2 = 0.0
@@ -87,7 +113,7 @@ def summarize(pairs: list[dict[str, str]], total_m2: float, footprints: int,
             f["n"] += 1
             f["worst"] = max(f["worst"], (i, int(other)), key=lambda w: w[0])
     top = sorted(per.items(), key=lambda kv: kv[1]["overlap"] / kv[1]["area"] if kv[1]["area"] else 0,
-                 reverse=True)[:TOP_LIMIT]
+                 reverse=True)[:top_limit]
     names = ids({fid for fid, _ in top} | {f["worst"][1] for _, f in top})
     key = id_col or "feature_fid"  # the report tables hide a column named "fid"
     rows = [{

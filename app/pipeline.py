@@ -29,11 +29,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__, buildingtier, overlap, probe, shadows, tileschema, tools, vmap
+from . import __version__, buildingtier, overlap, probe, provinces, shadows, tileschema, tools, vmap
 from .jobs import FileRegistry, Job, Step
 from .probe import GENERATED_FIELDS, ProbeError
 from .probe import quote_ident as q
-from .report import ReportSpec, build_report, render_markdown
+from .report import ReportSpec, build_group_reports, build_report, render_markdown
 from .sqlbuild import (
     HEIGHT_FIELD,
     RAW_HEIGHT_FIELD,
@@ -57,6 +57,7 @@ NORMALIZED_NAME = "normalized.gpkg"
 TILES_INPUT_NAME = "tiles_input.fgb"
 SHADOWS_INPUT_NAME = "shadows.geojsonl"
 TIER_STAGE_TABLE = "_bds_tier_v2"
+PROVINCE_STAGE_TABLE = "_bds_province"
 SHADOW_MINZOOM = 15  # shadows of low-rise buildings are invisible further out
 MAX_ZOOM = 22
 MAX_NAME_LENGTH = 120
@@ -126,6 +127,7 @@ class JobConfig:
     tier: bool = False  # building_tier_v2 ([B-05]) on every footprint
     tier_osm_tags: Path | None = None  # OSM tags Parquet (osm_id, tags); None = newest canonical snapshot
     small_m2: float | None = None  # report the share of footprints below this area; None = off
+    by_province: bool = False  # add column `province` (app.provinces) and a report per province
 
 
 def _small_m2(raw: Any) -> float | None:
@@ -259,6 +261,7 @@ def parse_config(raw: dict[str, Any]) -> JobConfig:
         category_cols=tuple(str(c) for c in report_raw.get("category_cols", [])),
         report_id_col=report_raw.get("id_col") or None,
         small_m2=_small_m2(report_raw.get("small_m2")),
+        by_province=bool(report_raw.get("by_province", False)),
         keep_temp=bool(out.get("keep_temp", False)),
         want_csv=want_csv,
         tier=bool(tier_raw.get("enabled")),
@@ -522,6 +525,7 @@ class Pipeline(StagedPipeline):
         self.schema_info: dict[str, Any] | None = None
         self.tile_fields: list[str] = []
         self.tier_info: dict[str, Any] | None = None
+        self.province_info: dict[str, Any] | None = None
         # With shadows, buildings are tiled on their own first and joined with the shadow tiles.
         self.with_shadows = cfg.want_pmtiles and cfg.tiles.shadows
         self.buildings_tiles = self.work / "buildings.pmtiles" if self.with_shadows else self.pmtiles_out
@@ -539,6 +543,8 @@ class Pipeline(StagedPipeline):
             steps.append(Step("parts", "Gán has_parts / is_part"))
         if cfg.tier:
             steps.append(Step("tier", "Building tier v2 (B-05)"))
+        if cfg.by_province:
+            steps.append(Step("province", "Gán tỉnh thành (34 tỉnh)"))
         steps.append(Step("verify", "Đối soát số lượng feature"))
         if cfg.want_gpkg and not _same_crs(cfg.gpkg_crs, WGS84):
             steps.append(Step("reproject", f"Đổi hệ toạ độ GPKG → {cfg.gpkg_crs}"))
@@ -582,6 +588,8 @@ class Pipeline(StagedPipeline):
             regenerated |= set(HEIGHT_GENERATED)
         if cfg.tier:
             regenerated |= set(buildingtier.V2_COLUMNS)
+        if cfg.by_province:
+            regenerated.add(provinces.COLUMN)
         if cfg.parts:
             regenerated |= set(PARTS_GENERATED)
             for name in cfg.parts:
@@ -711,6 +719,40 @@ class Pipeline(StagedPipeline):
             self.job.add_log("CẢNH BÁO: file có id OSM nhưng không có file tag OSM (snapshot canonical) phủ vùng này: "
                              "tier chỉ dựa vào cột của file, các luật theo thẻ OSM gần như không khớp.")
 
+    def _step_province(self, step: Step) -> None:
+        """Column `province` (short name) on every feature, by app.provinces, plus an index on it so the
+        report of one province reads only its rows."""
+        cfg = self.cfg
+        out_csv = self.work / "province.csv"
+        try:
+            st = provinces.assign_file(self.normalized, cfg.gpkg_layer, out_csv, on_con=self._use_duckdb)
+        except provinces.ProvinceError as exc:
+            raise PipelineError(str(exc)) from exc
+        finally:
+            self.con = None  # assign_file closes its connection
+        step.progress = 50.0
+        table, stage, col = q(cfg.gpkg_layer), q(PROVINCE_STAGE_TABLE), q(provinces.COLUMN)
+        with closing(sqlite3.connect(self.normalized)) as conn, out_csv.open(encoding="utf-8") as fh:
+            rows = csv.reader(fh)
+            next(rows)
+            conn.execute(f"DROP TABLE IF EXISTS {stage}")
+            conn.execute(f"CREATE TABLE {stage} (fid INTEGER PRIMARY KEY, {col} TEXT)")
+            conn.executemany(f"INSERT INTO {stage} VALUES (?, ?)", ((int(r[0]), r[1] or None) for r in rows))
+            conn.commit()
+        statements = [f"ALTER TABLE {table} ADD COLUMN {col} TEXT",
+                      f"UPDATE {table} SET {col} = (SELECT {col} FROM {stage} AS x WHERE x.fid = {table}.fid)",
+                      f"CREATE INDEX {q('idx_' + cfg.gpkg_layer + '_' + provinces.COLUMN)} ON {table} ({col})"]
+        ogrinfo = tools.require("ogrinfo")
+        for sql in statements:
+            self._run([ogrinfo, str(self.normalized), "-q", "-sql", sql], step, fail_on_error_lines=True)
+        with closing(sqlite3.connect(self.normalized)) as conn:
+            conn.execute(f"DROP TABLE {stage}")
+            conn.commit()
+        self.province_info = st
+        step.detail = f"{len(st['counts'])} tỉnh" + (f", {st['unassigned']:,} ngoài 34 tỉnh" if st["unassigned"] else "")
+        self.job.add_log(f"Tỉnh thành ({st['source']}): " + ", ".join(f"{k} {v:,}" for k, v in st["counts"].items())
+                         + (f"; ngoài 34 tỉnh: {st['unassigned']:,}" if st["unassigned"] else ""))
+
     def _step_verify(self, step: Step) -> None:
         with closing(tools.connect_ro(self.normalized)) as conn:
             table = q(self.cfg.gpkg_layer)
@@ -765,6 +807,12 @@ class Pipeline(StagedPipeline):
             category_cols=tuple(dict.fromkeys([*cfg.category_cols, *(buildingtier.V2_COLUMNS[:4] if cfg.tier else ())])),
         )
         report = build_report(self.normalized, spec)
+        if self.province_info:
+            codes = {f["name"]: f["code"] for f in provinces.listing()}
+            items = build_group_reports(self.normalized, spec, provinces.COLUMN, codes)
+            report["provinces"] = {"column": provinces.COLUMN, "source": self.province_info["source"],
+                                   "unassigned": self.province_info["unassigned"],
+                                   "count": sum(1 for it in items if it["value"] is not None), "items": items}
         report["accounting"] = self.accounting
         report["rule"] = asdict(rule) if rule else None
         report["id_col"] = id_col
@@ -787,13 +835,19 @@ class Pipeline(StagedPipeline):
         try:
             section = overlap.overlap_section(self.normalized, self.cfg.gpkg_layer, GEOM_NAME,
                                               (self.job.report or {}).get("id_col"), self.work,
-                                              lambda cmd: self._run(cmd, step), self.cfg.small_m2)
+                                              lambda cmd: self._run(cmd, step), self.cfg.small_m2,
+                                              group_col=provinces.COLUMN if self.province_info else None)
         except Exception as exc:  # QA only: never fail the convert over it
             step.detail = "Lỗi, bỏ qua"
             self.job.add_log(f"CẢNH BÁO: không tính được chồng lấn footprint: {exc}")
             return
+        groups = section.pop("groups", None) or {}
         with self.job.lock:
-            self.job.report = {**(self.job.report or {}), "overlap": section}
+            report = {**(self.job.report or {}), "overlap": section}
+            for item in (report.get("provinces") or {}).get("items", []):
+                if item["value"] in groups:
+                    item["report"]["overlap"] = groups[item["value"]]
+            self.job.report = report
         step.detail = f"{section['ratio_pct']}% diện tích"
         self.job.add_log(f"Chồng lấn: {section['overlap_m2']:,} / {section['total_m2']:,} m² "
                          f"({section['ratio_pct']}%), {section['pairs']:,} cặp ≥ {section['min_m2']:g} m²")

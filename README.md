@@ -310,6 +310,19 @@ So sánh hai build (hoặc với file production) bằng tab **So sánh 2 file**
 5. Khi xong, mỗi file có nút **Tải về** và **Hiện trong Finder**. Ngoài ra có nút **Mở thư mục output** và **Xem bản đồ 3D**.
 6. **Báo cáo chiều cao** hiển thị ngay bên dưới. Bấm **Xem 3D** ở bảng outlier hoặc bảng toà cao nhất để bay thẳng tới building đó trên bản đồ.
 
+#### Báo cáo theo tỉnh thành
+
+Tuỳ chọn **Phân tích theo tỉnh thành** (mục Báo cáo, bật sẵn) gán mỗi building vào một trong 34 tỉnh (đơn vị hành chính từ 1/7/2025) theo tâm bbox của footprint. Building nằm ngoài mọi ranh giới (cầu tàu, đảo nhỏ) được gán tỉnh gần nhất trong phạm vi 2 km, xa hơn thì để trống (*Ngoài 34 tỉnh*). Kết quả ghi vào cột `province` của GeoPackage / CSV (có index).
+
+Báo cáo có bảng **Chất lượng theo tỉnh thành**, mỗi tỉnh một dòng: số building, % có chiều cao thực, % chiều cao mặc định, outlier, `height_m` trung vị và max, % footprint dưới N m², % chồng lấn. Bấm tiêu đề cột để sắp xếp. Bấm một dòng, hoặc chọn ở **Phạm vi báo cáo**, để xem toàn bộ báo cáo (phân bố chiều cao, nguồn, các cột phân loại, outlier, toà cao nhất, chồng lấn) của riêng tỉnh đó. Nút **Bản đồ** mở trang xem 3D đã khoanh sẵn tỉnh. File `.md` có bảng tổng hợp, file `.json` có báo cáo đầy đủ của từng tỉnh (`provinces.items`). Với file toàn quốc 1,26 triệu building, bước gán tỉnh mất khoảng 10 giây.
+
+Ranh giới lấy từ Overture Maps (divisions, nguồn OSM) một lần, rồi đơn giản hoá còn khoảng 20 m và lưu trong repo ở `config/admin/vn_provinces.geojson` (1,5 MB), nên mọi lần build gán tỉnh giống nhau và chạy được offline. Building cách ranh giới dưới khoảng 20 m có thể bị gán sang tỉnh bên cạnh. Khi ranh giới thay đổi, tải lại:
+
+```bash
+.venv/bin/python -m app.provinces fetch            # release Overture mới nhất
+.venv/bin/python -m app.provinces fetch --release 2026-11-18.0
+```
+
 Kéo thả file `.pmtiles` có sẵn vào app để xem 3D mà không cần convert.
 
 ### Convert một sheet Excel (.xlsx)
@@ -366,6 +379,7 @@ Mỗi building lấy **giá trị hợp lệ đầu tiên** theo thứ tự:
 | `height_class` | text | `HC0`–`HC4`, chỉ theo `height_m` của chính đối tượng (kể cả `building:part`) |
 | `tier_rule` / `tier_basis` | text | Quy tắc đầu tiên khớp và căn cứ của nó, vd `t1_scale_high_rise` / `levels_ge_25` |
 | `qc_flags` | text | Cờ QC, cách nhau bằng dấu phẩy: `flag_minor_structure`, `flag_tiny_footprint_qc`, `flag_review_footprint`, `flag_needs_levels` |
+| `province` | text | Tỉnh / thành (tên ngắn, vd `Hà Nội`, `Hồ Chí Minh`) khi bật **Phân tích theo tỉnh thành**. Trống = ngoài 34 tỉnh |
 
 ### Building tier v2 ([B-05])
 
@@ -502,6 +516,10 @@ Số đo trên `canonical_building_v2` (1.197.099 building, máy dev 15 nhân, 7
 Cả lượt convert có bóng (mọi building) mất khoảng 4,5 phút, RAM đỉnh khoảng 3 GB (lúc 7 tiến trình gộp chạy song song).
 
 96,9% building của bản này đang dùng chiều cao mặc định (`h_src = default`, lúc đo là 4 m, nay là 3,5 m), nên ngưỡng 4 m bỏ gần hết bóng của nhà "đoán chiều cao" và làm layer nhẹ đi khoảng 30 lần.
+
+### Khoanh vùng tỉnh thành
+
+Ô **Vùng tỉnh thành** trong panel trái của trang xem 3D chọn một trong 34 tỉnh: bản đồ zoom tới tỉnh, viền đỏ phát sáng quanh ranh giới, phần ngoài tỉnh phủ tối. Ở 2D lớp phủ làm tối luôn building bên ngoài. Ở 3D, building ngoài tỉnh chuyển xám (xét theo tâm bbox như khi gán tỉnh), cần tile có cột id (`building_id`, `id` hoặc `osm_id`). Tỉnh đang chọn nằm trong URL (`?province=VN-HN`), nên link từ báo cáo mở đúng tỉnh đó. Chọn **Không chọn** để bỏ khoanh vùng.
 
 ### Bay quanh toà cao nhất
 

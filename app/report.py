@@ -11,7 +11,7 @@ import math
 import sqlite3
 from contextlib import closing
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +47,16 @@ class ReportSpec:
     levels_col: str | None = None
     prov_col: str | None = None
     category_cols: tuple[str, ...] = field(default_factory=tuple)
+    where: str | None = None  # only the rows matching this SQL condition (one province)
+    category_limit: int = CATEGORY_LIMIT
+    outlier_limit: int = OUTLIER_LIMIT
+    tallest_limit: int = TALLEST_LIMIT
+
+
+def _from(spec: ReportSpec) -> str:
+    """The rows the report reads: the table, or its rows matching spec.where (SQLite flattens it)."""
+    t = q(spec.table)
+    return f"(SELECT * FROM {t} WHERE {spec.where})" if spec.where else t
 
 
 def build_report(gpkg: Path, spec: ReportSpec) -> dict[str, Any]:
@@ -56,7 +66,7 @@ def build_report(gpkg: Path, spec: ReportSpec) -> dict[str, Any]:
     """
     with closing(tools.connect_ro(gpkg)) as conn:
         columns = _table_columns(conn, spec.table)
-        t = q(spec.table)
+        t = _from(spec)
         total = conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
         report: dict[str, Any] = {"total": total, "height": None, "categories": [], "outliers": [], "tallest": []}
         has_height = spec.has_height and HEIGHT_FIELD in columns
@@ -67,14 +77,58 @@ def build_report(gpkg: Path, spec: ReportSpec) -> dict[str, Any]:
                 report["categories"].append(_category_section(conn, spec, col, total, has_height))
         if has_height:
             report["outliers"] = _feature_rows(conn, spec, columns, where='"h_outlier" = 1',
-                                               order=_outlier_order(spec, columns), limit=OUTLIER_LIMIT)
+                                               order=_outlier_order(spec, columns), limit=spec.outlier_limit)
             report["tallest"] = _feature_rows(conn, spec, columns, where='"h_outlier" = 0',
-                                              order=f"{H} DESC", limit=TALLEST_LIMIT)
+                                              order=f"{H} DESC", limit=spec.tallest_limit)
     return report
 
 
+GROUP_CATEGORY_LIMIT = 10
+GROUP_OUTLIER_LIMIT = 20
+GROUP_TALLEST_LIMIT = 10
+
+
+def build_group_reports(gpkg: Path, spec: ReportSpec, column: str, labels: dict[str, str] | None = None
+                        ) -> list[dict[str, Any]]:
+    """The report of each value of `column` (one province each), largest first; rows where it is NULL
+    come last with value None. Shorter lists than the whole report keep the JSON small.
+
+    Complexity: the same queries as build_report once per value, each reading its rows only through
+    an index on `column` (the pipeline creates one)."""
+    with closing(tools.connect_ro(gpkg)) as conn:
+        values = conn.execute(f"SELECT {q(column)}, COUNT(*) FROM {q(spec.table)} GROUP BY 1 "
+                              "ORDER BY ({0} IS NULL), 2 DESC".format(q(column))).fetchall()
+    out = []
+    for value, _ in values:
+        where = f"{q(column)} IS NULL" if value is None else f"{q(column)} = {_sql_text(value)}"
+        sub = replace(spec, where=where, category_limit=GROUP_CATEGORY_LIMIT, outlier_limit=GROUP_OUTLIER_LIMIT,
+                      tallest_limit=GROUP_TALLEST_LIMIT)
+        r = build_report(gpkg, sub)
+        out.append({"value": value, "code": (labels or {}).get(value), "report": r})
+    return out
+
+
+def _sql_text(value: Any) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def group_summary(item: dict[str, Any]) -> dict[str, Any]:
+    """One row of the province overview: the headline figures of a group's report."""
+    r = item["report"]
+    h = r.get("height") or {}
+    src = {s["src"]: s for s in h.get("by_source", [])}
+    ov = r.get("overlap") or {}
+    return {
+        "value": item["value"], "code": item.get("code"), "total": r["total"],
+        "real_pct": h.get("real_pct"), "default_pct": (src.get("default") or {}).get("pct", 0.0 if h else None),
+        "outliers": h.get("outlier_count"), "median_h": (h.get("stats") or {}).get("median"),
+        "max_h": (h.get("stats") or {}).get("max"),
+        "small_pct": (ov.get("small") or {}).get("pct"), "overlap_pct": ov.get("ratio_pct"),
+    }
+
+
 def _height_section(conn: sqlite3.Connection, spec: ReportSpec, columns: set[str], total: int) -> dict[str, Any]:
-    t = q(spec.table)
+    t = _from(spec)
     pairs = [(float(v), int(n)) for v, n in conn.execute(
         f"SELECT {H}, COUNT(*) FROM {t} WHERE {H} IS NOT NULL GROUP BY {H} ORDER BY {H}"
     )]
@@ -120,13 +174,13 @@ def _height_section(conn: sqlite3.Connection, spec: ReportSpec, columns: set[str
 
 def _category_section(conn: sqlite3.Connection, spec: ReportSpec, col: str, total: int,
                       has_height: bool) -> dict[str, Any]:
-    t, c = q(spec.table), q(col)
+    t, c = _from(spec), q(col)
     metrics = f", AVG({H}), MAX({H}), SUM(\"h_src\" = 'default')" if has_height else ""
     rows = conn.execute(
         f"SELECT {c}, COUNT(*){metrics} FROM {t} GROUP BY 1 ORDER BY 2 DESC LIMIT {CATEGORY_FETCH_LIMIT}"
     ).fetchall()
     out = []
-    for r in rows[:CATEGORY_LIMIT]:
+    for r in rows[:spec.category_limit]:
         item = {"value": r[0], "count": r[1], "pct": _pct(r[1], total)}
         if has_height:
             item |= {"mean_h": r[2], "max_h": r[3], "default_pct": _pct(r[4] or 0, r[1])}
@@ -150,7 +204,7 @@ def _feature_rows(conn: sqlite3.Connection, spec: ReportSpec, columns: set[str],
             wanted.append(col)
     select = ", ".join(q(c) for c in wanted)
     geom = q(spec.geom_col) if spec.geom_col in columns else "NULL"
-    sql = f"SELECT {select}, {geom} FROM {q(spec.table)} WHERE {where} ORDER BY {order} LIMIT {limit}"
+    sql = f"SELECT {select}, {geom} FROM {_from(spec)} WHERE {where} ORDER BY {order} LIMIT {limit}"
     rows = []
     for record in conn.execute(sql):
         item = dict(zip(wanted, record[:-1]))
@@ -314,7 +368,27 @@ def render_markdown(report: dict[str, Any], title: str) -> str:
                              + f" | {r['center'][1]:.6f}, {r['center'][0]:.6f} |")
     if report.get("building_tier"):
         lines += _tier_lines(report["building_tier"])
+    if report.get("provinces"):
+        lines += _province_lines(report["provinces"])
     return "\n".join(lines) + "\n"
+
+
+def _province_lines(pv: dict[str, Any]) -> list[str]:
+    """The province overview: one row per province, largest first (the JSON has each one's report)."""
+    rows = [group_summary(it) for it in pv["items"]]
+    pct = lambda v: "—" if v is None else f"{v:g}"
+    lines = ["", f"## Theo tỉnh thành ({pv['count']} tỉnh có dữ liệu)", "",
+             f"- Gán theo tâm bbox của footprint vào ranh giới {pv.get('source') or '34 tỉnh'}"
+             + (f"; {pv['unassigned']:,} building ngoài mọi tỉnh" if pv.get("unassigned") else ""), "",
+             "| Tỉnh | Building | % chiều cao thực | % mặc định | Outlier | height_m trung vị | height_m max "
+             "| % footprint nhỏ | % chồng lấn |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for r in rows:
+        outliers = "—" if r["outliers"] is None else f"{r['outliers']:,}"
+        lines.append(f"| {r['value'] or '(ngoài 34 tỉnh)'} | {r['total']:,} | {pct(r['real_pct'])} | {pct(r['default_pct'])} "
+                     f"| {outliers} | {_n(r['median_h'])} | {_n(r['max_h'])} | {pct(r['small_pct'])} "
+                     f"| {pct(r['overlap_pct'])} |")
+    return lines
 
 
 def _tier_lines(t: dict[str, Any]) -> list[str]:

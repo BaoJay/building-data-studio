@@ -1,8 +1,10 @@
 """H3 cells as GeoJSON for the /preview map: the grid of one resolution over a bbox, and the
-cells of a pasted list."""
+cells of a pasted list. A cell of a milestone (canonical.H3_PRESETS) carries the milestones it is
+in, and a Milestone 2 cell the columns of its CSV row, shown when the mouse is over it."""
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 from typing import Any
@@ -20,11 +22,36 @@ class H3Error(ValueError):
     pass
 
 
+@functools.lru_cache(maxsize=1)
+def _attributes() -> dict[str, dict[str, Any]]:
+    """cell -> extra properties: milestone ("M1", "M1 · M2"), and for Milestone 2 its CSV row."""
+    out: dict[str, dict[str, Any]] = {}
+    for p in canonical.H3_PRESETS.values():
+        if "parts" in p or not p.get("milestone"):
+            continue
+        for c in p["cells"]:
+            ms = out.setdefault(c, {}).setdefault("_ms", [])
+            if p["milestone"] not in ms:
+                ms.append(p["milestone"])
+    if canonical.M2_CSV.is_file():
+        for r in canonical.read_milestone_csv(canonical.M2_CSV):
+            a = out.setdefault(r["h3_r8"], {})
+            a.update(tinh=r.get("tinh", ""), phuong_xa=r.get("phuong_xa_2025", ""), loai_vung=r.get("loai_vung", ""),
+                     vung=r.get("vung", ""), tuyen=canonical.route_of(r.get("tinh", "")))
+            try:
+                a["diem"] = float(r.get("diem_ket_hop") or "")
+            except ValueError:
+                pass
+    for a in out.values():
+        a["milestone"] = " · ".join(sorted(a.pop("_ms", [])))
+    return out
+
+
 def _feature(cell: str) -> dict[str, Any]:
     ring = [[round(lng, 7), round(lat, 7)] for lat, lng in h3.cell_to_boundary(cell)]
     ring.append(ring[0])
-    return {"type": "Feature", "properties": {"h3": cell, "res": h3.get_resolution(cell)},
-            "geometry": {"type": "Polygon", "coordinates": [ring]}}
+    props = {"h3": cell, "res": h3.get_resolution(cell), **_attributes().get(cell, {})}
+    return {"type": "Feature", "properties": props, "geometry": {"type": "Polygon", "coordinates": [ring]}}
 
 
 def _collection(cells) -> dict[str, Any]:
@@ -75,4 +102,6 @@ def cells(text: str) -> dict[str, Any]:
 
 
 def presets() -> list[dict[str, Any]]:
-    return [{"key": k, "label": v["label"], "cells": list(v["cells"])} for k, v in canonical.H3_PRESETS.items()]
+    """Every H3 preset, Milestone 1 first; one made of corridors names them in parts."""
+    return [{"key": k, "label": v["label"], "milestone": v.get("milestone", ""), "parts": list(v.get("parts", ())),
+             "cells": list(v["cells"])} for k, v in canonical.H3_PRESETS.items()]

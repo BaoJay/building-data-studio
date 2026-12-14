@@ -204,7 +204,7 @@ Bấm **Build canonical…**, chọn rồi **Bắt đầu build**:
 
 | Mục | Lựa chọn |
 |---|---|
-| Vùng build | **Toàn Hà Nội** (mặc định), **48 ô H3 r8** (release 25/11, 38,6 km²), hoặc dán danh sách ô H3. Building được tính vào vùng theo điểm bên trong footprint; nguồn được đọc rộng thêm 200 m để mép vùng ghép giống giữa vùng |
+| Vùng build | **Toàn vùng** (mặc định), một bộ ô Milestone, hoặc dán danh sách ô H3. **Milestone 1**: 48 ô H3 r8 Hà Nội (release 25/11, 38,6 km², `hanoi-48`). **Milestone 2**: 2042 ô H3 r8 trên hai tuyến (`m2`), gồm tuyến Hà Nội – Hưng Yên (880 ô, `m2-hn-hy`) và tuyến TP.HCM – Bình Dương – BR-VT (1162 ô, `m2-hcm`); dữ liệu ở `config/h3_milestones/m2_hai_tuyen_hn_hy_hcm.csv`, chứa trọn 48 ô của M1. Build toàn quốc hiện mọi bộ, build Hà Nội chỉ hiện M1. Building được tính vào vùng theo điểm bên trong footprint; nguồn được đọc rộng thêm 200 m để mép vùng ghép giống giữa vùng |
 | Nguồn OSM | **Overpass** (tải mới, vài phút với cả Hà Nội), **file .osm.pbf** (vd Geofabrik), hoặc **snapshot đã tải** ở lần trước |
 | Google Open Buildings | App tự tải các ô S2 cấp 6 phủ vùng. Hà Nội nằm trọn trong ô `3135`, khoảng 1,4 GB, chỉ tải lần đầu; file gốc giữ ở `canonical/sources/gob/raw/`. Tick **Tải lại** để lấy bản mới |
 | File GBA | Tuỳ chọn. Global Building Atlas (`.parquet`, `.gpkg`, `.geojson`, `.fgb`), cần cột chiều cao và cột nguồn gốc (`source` / `origin`). Bản ghi gốc Microsoft là footprint `gba_ms`; mọi bản ghi có chiều cao là ứng viên chiều cao. Không có cột nguồn gốc thì chỉ dùng chiều cao |
@@ -217,6 +217,7 @@ Từ terminal:
 ```bash
 .venv/bin/python -m app.canonical hanoi                                            # toàn Hà Nội, OSM qua Overpass
 .venv/bin/python -m app.canonical hanoi --h3 hanoi-48 --osm vietnam-latest.osm.pbf # 48 ô H3, OSM từ file
+.venv/bin/python -m app.canonical vietnam --h3 m2-hcm --osm vietnam-latest.osm.pbf # Milestone 2, tuyến TP.HCM
 .venv/bin/python -m app.canonical hanoi --osm snapshot --seed canonical_building_v7_20261028.parquet --no-activate
 ```
 

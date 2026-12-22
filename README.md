@@ -267,7 +267,7 @@ Khối con (`building:part`) lấy tag riêng, số tầng riêng, rồi chiều
 
 #### building_id ổn định
 
-`canonical/hanoi/id_registry.parquet` nhớ mỗi bản ghi nguồn (`osm:way/123`, `gob:<plus code>`…) đã thuộc `building_id` nào. Build mới tìm theo footprint thắng trước, rồi theo các bằng chứng: một nhà OSM mới vẽ đúng chỗ một footprint Google cũ sẽ **kế thừa** id của footprint Google đó. Không tìm được thì sinh UUIDv7 mới. Một id không bao giờ được giao cho toà khác. Registry chỉ được ghi khi build thành công. Báo cáo ghi số id giữ / kế thừa / mới.
+`canonical/hanoi/id_registry.parquet` nhớ mỗi bản ghi nguồn (`osm:way/123`, `gob:<plus code>`…) đã thuộc `building_id` nào. Build mới tìm theo footprint thắng trước, rồi theo các bằng chứng: một nhà OSM mới vẽ đúng chỗ một footprint Google cũ sẽ **kế thừa** id của footprint Google đó. Không tìm được thì sinh UUIDv7 mới. Footprint OSM giữ id trước footprint Google / GBA từng là bằng chứng của nó. Khoá mà registry của khu vực chưa có được tra tiếp ở registry của khu vực kia, nên build Milestone 2 (`vietnam`) giữ id của Milestone 1 (`hanoi`); nếu hai registry lệch nhau thì giữ id của khu vực đang build và log ghi cảnh báo. Một id không bao giờ được giao cho toà khác. Registry (và liên kết landmark) chỉ được ghi khi build được đặt làm đang dùng: id của build `--no-activate` nằm trong `id_members.parquet` của build cho tới khi bấm **Đặt làm đang dùng**. Báo cáo ghi số id giữ / kế thừa / mới.
 
 #### building_tier
 

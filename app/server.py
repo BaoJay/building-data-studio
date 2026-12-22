@@ -454,7 +454,7 @@ async def activate_canonical(request: Request) -> Response:
     if area is None:
         return _error("Không có khu vực này.", 404)
     try:
-        await _in_thread(canonical.activate, CANONICAL_DIR, area, str(body.get("folder") or ""))
+        await _in_thread(canonical.activate, CANONICAL_DIR, area, str(body.get("folder") or ""), library)
     except pipeline.ConfigError as exc:
         return _error(str(exc), 404)
     return JSONResponse(await _in_thread(canonical_status, area.key), headers=NO_CACHE)

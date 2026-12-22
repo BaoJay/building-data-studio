@@ -18,8 +18,9 @@
                                                 conflation_bridge.parquet, canonical_report.md, build.json,
                                                 qc/*.csv (the same lists for QC in Excel: app.qccsv)
 
-A build that fails (an invariant, a step) leaves canonical.json, the registry and the landmark
-library as they were.
+A build that fails (an invariant, a step) or is not put in use leaves canonical.json, the registry
+and the landmark library as they were. The ids of a build not put in use wait in its id_members.parquet
+until it is.
 """
 
 from __future__ import annotations
@@ -60,6 +61,7 @@ ICONIC_PINS = APP_DIR / "config" / "building_tier" / "iconic_pins.geojson"
 ACTIVE_NAME = "canonical.json"
 BUILD_NAME = "build.json"
 BOUNDARY_NAME = "boundary.geojson"
+PENDING_NAME = "id_members.parquet"  # source record -> building_id of a build whose ids are not in the registry yet
 OSM_SOURCES = ("overpass", "file", "snapshot")
 MARGIN_DEG = 0.01  # sources are read a little beyond the area so its edges resolve like its middle
 OSM_ATTRIBUTION = "© OpenStreetMap contributors (ODbL)"
@@ -189,6 +191,8 @@ def parse_options(raw: dict[str, Any]) -> Options:
         if preset:
             if preset not in H3_PRESETS:
                 raise ConfigError(f"Không có bộ ô H3 {preset!r}.")
+            if preset not in presets_for(area.key):
+                raise ConfigError(f"Bộ ô H3 {preset!r} không thuộc khu vực {area.label}.")
             cells, label = tuple(H3_PRESETS[preset]["cells"]), H3_PRESETS[preset]["label"]
         else:
             text = raw.get("h3_cells") or ""
@@ -261,14 +265,41 @@ def list_builds(root: Path, area: Area, limit: int = 20) -> list[dict[str, Any]]
     return out
 
 
-def activate(root: Path, area: Area, folder_name: str) -> dict[str, Any]:
-    """Put a finished build in use (also how a rollback is done)."""
+def activate(root: Path, area: Area, folder_name: str,
+             library: landmark_library.Library | None = None) -> dict[str, Any]:
+    """Put a finished build in use (also how a rollback is done). The first time, its ids become the
+    ones later builds keep."""
     folder = area_dir(root, area) / folder_name
     data = read_build(folder)
     if data is None or folder.parent != area_dir(root, area):
         raise ConfigError(f"Không có build {folder_name}.")
+    gone = [data["files"][k] for k in ("parquet", "pmtiles") if not (folder / data["files"][k]).is_file()]
+    if gone:
+        raise ConfigError(f"Build {folder_name} đã mất file: {', '.join(gone)}.")
+    commit_ids(root, area, folder, data, library or landmark_library.Library(landmark_library.default_dir()))
     write_active(root, area, folder, data)
     return data
+
+
+def commit_ids(root: Path, area: Area, folder: Path, build: dict[str, Any], library: landmark_library.Library) -> int | None:
+    """Hand out for good the ids of a build: bind its landmarks, then point the registry to its ids.
+    The number of registry keys, or None when it was done before (a rollback changes no id)."""
+    import duckdb
+
+    pending = folder / PENDING_NAME
+    if not pending.is_file():
+        return None
+    osm_ids = {e["id"]: e.get("osm_id") for e in build["landmarks"]["report"]}
+    known = {r["id"] for r in library.records()}
+    for lid, bid in build["landmarks"]["ids"].items():
+        if lid in known:  # not deleted since the build
+            library.bind(lid, dataset=area.key, building_id=bid, source_id=osm_ids.get(lid), build_id=build["build_id"])
+    with duckdb.connect() as con:
+        reg = idregistry.Registry.load(con, area_dir(root, area) / idregistry.FILE_NAME)
+        reg.update(idregistry.Registry.load(con, pending).ids.items())
+        reg.save(con, build["build_id"])
+    pending.unlink()
+    return len(reg)
 
 
 def export_qc(root: Path, area: Area, folder_name: str) -> list[Path]:
@@ -421,6 +452,7 @@ class CanonicalPipeline(Pipeline):
         self.aoi_bbox: tuple[float, float, float, float] = (0, 0, 0, 0)
         self.load_bbox: tuple[float, float, float, float] = (0, 0, 0, 0)
         self.reg: idregistry.Registry | None = None
+        self.seeded: dict[str, str] = {}
         self.members: list[tuple[str, str]] = []
         self.landmark_ids: dict[str, str] = {}
         self.landmark_report: list[dict[str, Any]] = []
@@ -748,9 +780,15 @@ class CanonicalPipeline(Pipeline):
     # ---------------------------------------------------------------- landmarks and ids
     def _load_registry(self) -> idregistry.Registry:
         path = area_dir(self.root, self.opts.area) / idregistry.FILE_NAME
-        reg = idregistry.Registry.load(self.con, path)
+        others = [area_dir(self.root, a) / idregistry.FILE_NAME for a in AREAS.values() if a != self.opts.area]
+        reg = idregistry.Registry.load(self.con, path, others)
         self._log(f"ID registry: {len(reg):,} khoá ({path})")
+        if reg.others:
+            self._log(f"Dùng thêm {len(reg.others):,} khoá từ ID registry của khu vực khác")
+        if reg.conflicts:
+            self._log(f"CẢNH BÁO: {reg.conflicts:,} khoá có building_id khác ở khu vực khác; giữ id của {self.opts.area.label}")
         if self.opts.seed_file:
+            before = set(reg.ids)
             try:
                 st = reg.seed(self.con, self.opts.seed_file)
             except ValueError as exc:
@@ -758,6 +796,7 @@ class CanonicalPipeline(Pipeline):
             self._log(f"Giữ building_id của {self.opts.seed_file.name}: thêm {st['added']:,} khoá "
                       f"(trên {st['rows']:,} dòng, bỏ {st['skipped']:,} dòng không có source_id OSM / plus code)")
             self.stats["seed"] = {"file": str(self.opts.seed_file), **st}
+            self.seeded = {k: v for k, v in reg.ids.items() if k not in before}
         return reg
 
     def _step_landmarks(self, step: Step) -> None:
@@ -786,7 +825,7 @@ class CanonicalPipeline(Pipeline):
         self._duck("CREATE TABLE lm_issues (lid VARCHAR, name VARCHAR, issue_type VARCHAR, node BIGINT, note VARCHAR, geometry GEOMETRY)")
         by_uuid: dict[str, list[str]] = {}
         wanted = {r[2] for r in rows if r[2]}
-        for key, bid in self.reg.ids.items():
+        for key, bid in self.reg.items():
             if bid in wanted:
                 by_uuid.setdefault(bid, []).append(key)
         landmarks = self.con.execute("SELECT lid, name, uuid, osm_id, height FROM lm_in ORDER BY lid").fetchall()
@@ -809,7 +848,7 @@ class CanonicalPipeline(Pipeline):
                     ORDER BY iou DESC LIMIT 1""", [lid]).fetchone()
                 if hit and hit[1] >= p.one_to_one_min_iou:
                     node, how = hit[0], f"footprint IoU {hit[1]:.2f}"
-            locked = uuid or (self.reg.ids.get(f"osm:{osm_id}") if osm_id else None)
+            locked = uuid or (self.reg.get(f"osm:{osm_id}") if osm_id else None)
             entry = {"id": lid, "name": name, "osm_id": osm_id, "previous_building_id": uuid}
             if node is not None:
                 iou = self.con.execute("""SELECT ST_Area(ST_Intersection(c.gm, l.gm)) / ST_Area(ST_Union(c.gm, l.gm))
@@ -1054,21 +1093,19 @@ class CanonicalPipeline(Pipeline):
         (self.out_dir / "canonical_report.md").write_text(md, encoding="utf-8")
         self._add_output("canonical_report", "Báo cáo canonical (Markdown)", self.out_dir / "canonical_report.md", "report")
         self._add_output("build", "build.json", self.out_dir / BUILD_NAME, "report")
-        # Ids are only handed out for good once the build succeeded.
+        # Ids are only handed out for good once the build succeeded and is put in use.
         import duckdb
 
-        assert self.reg is not None
-        self.reg.update(self.members)
+        pending = idregistry.Registry(self.out_dir / PENDING_NAME)
+        pending.update(self.seeded.items())
+        pending.update(self.members)
         with duckdb.connect() as con:
-            self.reg.save(con, self.build_id)
-        self._log(f"ID registry: {len(self.reg):,} khoá")
-        for lid, bid in self.landmark_ids.items():
-            entry = next((e for e in self.landmark_report if e["id"] == lid), {})
-            self.library.bind(lid, dataset=o.area.key, building_id=bid, source_id=entry.get("osm_id"),
-                              build_id=self.build_id)
-        if self.landmark_ids:
-            self._log(f"Gắn {len(self.landmark_ids)} landmark với building_id của canonical {o.area.key}.")
+            pending.save(con, self.build_id)
         if o.activate:
+            keys = commit_ids(self.root, o.area, self.out_dir, build, self.library)
+            self._log(f"ID registry: {keys:,} khoá")
+            if self.landmark_ids:
+                self._log(f"Gắn {len(self.landmark_ids)} landmark với building_id của canonical {o.area.key}.")
             path = write_active(self.root, o.area, self.out_dir, build)
             self._add_output("active", ACTIVE_NAME, path, "report")
             self._log(f"Canonical {o.area.label} đang dùng: {self.out_dir.name}")

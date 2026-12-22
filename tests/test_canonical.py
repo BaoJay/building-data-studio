@@ -80,6 +80,34 @@ def test_registry_keeps_inherits_and_never_steals(tmp_path):
     assert st == {"kept": 2, "inherited": 1, "new": 1, "locked": 1}
 
 
+def test_registry_id_stays_with_the_osm_footprint_when_its_evidence_splits_off(tmp_path):
+    reg = idregistry.Registry(tmp_path / "r.parquet")
+    reg.ids = {"osm:way/1": "id-1", "gob:X": "id-1", "gba_ms:B": "id-1"}
+    # rows come sorted by key, as the build sends them: gba_ms < gob < osm
+    out, st = reg.assign([("b", "gba_ms:B", [], None), ("x", "gob:X", [], None), ("w", "osm:way/1", [], None)])
+    assert out["w"] == "id-1" and len(set(out.values())) == 3
+    assert st == {"kept": 1, "inherited": 0, "new": 2, "locked": 0}
+    out, _ = reg.assign([("b", "gba_ms:B", [], None), ("x", "gob:X", [], None)])  # way/1 is gone: Google before GBA
+    assert out["x"] == "id-1" and out["b"] != "id-1"
+
+
+def test_registry_falls_back_to_the_other_areas(tmp_path):
+    duckdb = pytest.importorskip("duckdb")
+    own, other = tmp_path / "vietnam" / "r.parquet", tmp_path / "hanoi" / "r.parquet"
+    with duckdb.connect() as con:
+        for path, ids in ((own, {"osm:way/1": "vn-1"}), (other, {"osm:way/1": "hn-1", "osm:way/2": "hn-2"})):
+            reg = idregistry.Registry(path)
+            reg.update(ids.items())
+            reg.save(con, "b")
+        reg = idregistry.Registry.load(con, own, [other, tmp_path / "none.parquet"])
+        assert reg.get("osm:way/1") == "vn-1" and reg.get("osm:way/2") == "hn-2"  # its own ids come first
+        assert reg.conflicts == 1
+        out, _ = reg.assign([("a", "osm:way/1", [], None), ("b", "osm:way/2", [], None)])
+        assert out == {"a": "vn-1", "b": "hn-2"}
+        reg.save(con, "b2")  # only its own keys are written back
+        assert idregistry.Registry.load(con, own).ids == {"osm:way/1": "vn-1"}
+
+
 def test_source_key():
     assert idregistry.source_key("way/12") == "osm:way/12"
     assert idregistry.source_key("7PH72Q6M+H2CX") == "gob:7PH72Q6M+H2CX"
@@ -361,6 +389,64 @@ def test_build_end_to_end_ids_and_landmarks(tmp_path, monkeypatch):
     report = build2["landmarks"]["report"][0]
     assert report["found"] is None and "giữ footprint" in report["warning"]
     assert ids2["way/2"] == landmark_id  # the kept footprint, under its landmark's source id
+
+
+def _ids(con, folder: Path) -> dict[str, str]:
+    build = json.loads((folder / "build.json").read_text())
+    return dict(con.execute(f"SELECT source_id, building_id FROM read_parquet('{folder / build['files']['parquet']}')").fetchall())
+
+
+@needs_tools
+def test_ids_across_areas_and_trial_builds(tmp_path, monkeypatch):
+    h3 = pytest.importorskip("h3")
+    con = _duck()
+    cell = sorted(h3.grid_disk(h3.latlng_to_cell(LAT0 + 0.0003, LON0 + 0.003, 7), 1))
+    monkeypatch.setattr(canonical, "ICONIC_PINS", tmp_path / "none.geojson")
+    root, hanoi = tmp_path / "canonical", canonical.AREAS["hanoi"]
+    lib = landmark_library.Library(tmp_path / "landmarks")
+    lib.root.mkdir()
+    fp_geom = json.loads(con.execute("SELECT ST_AsGeoJSON(ST_GeomFromText(?::VARCHAR))", [square(100, 0, 20)]).fetchone()[0])
+    lm = lib.register(building_id="way/2", name="Toà A", link="", source={"path": "/nowhere/base.pmtiles"},
+                      footprint={"geometry": fp_geom, "centroid": [0, 0], "area_m2": 400, "bbox": [0, 0, 0, 0],
+                                 "size_m": [20, 20], "height": 42.0, "base": 0})
+    _snapshots(con, root, OSM, "2026-11-01")
+    registry = canonical.area_dir(root, hanoi) / idregistry.FILE_NAME
+
+    # A trial build hands out nothing: no registry, no landmark binding, no canonical.json.
+    trial = Path(_build(root, lib, cell, activate=False)["output_dir"])
+    assert not registry.exists() and canonical.read_active(root, hanoi) is None
+    assert lib.read(lm["id"])["building_id"] == "way/2"
+    # Put in use later, its ids are the ones the next build keeps.
+    canonical.activate(root, hanoi, trial.name, lib)
+    ids = _ids(con, trial)
+    assert canonical.read_active(root, hanoi)["folder"] == trial.name
+    assert lib.read(lm["id"])["building_id"] == ids["way/2"] and not (trial / canonical.PENDING_NAME).exists()
+
+    before = registry.read_bytes()
+    _snapshots(con, root, [*OSM, ("way/99", "building", "yes", None, None, {}, square(150, 60, 10))], "2026-11-02")
+    second = Path(_build(root, lib, cell, activate=False)["output_dir"])
+    assert registry.read_bytes() == before  # the build in use is not drifting
+    assert {k: v for k, v in _ids(con, second).items() if k in ids} == ids
+
+    # The same buildings built under the whole country (Milestone 2) keep their Milestone 1 ids.
+    vietnam = _ids(con, Path(_build(root, lib, cell, area="vietnam")["output_dir"]))
+    assert {k: v for k, v in vietnam.items() if k in ids} == ids
+
+
+def test_activate_refuses_a_build_whose_files_are_gone(tmp_path):
+    area = canonical.AREAS["hanoi"]
+    folder = canonical.area_dir(tmp_path, area) / "canonical_building_hanoi__x"
+    folder.mkdir(parents=True)
+    (folder / "build.json").write_text(json.dumps({"files": {"parquet": "a.parquet", "pmtiles": "a.pmtiles"}}))
+    with pytest.raises(canonical.ConfigError, match="a.parquet, a.pmtiles"):
+        canonical.activate(tmp_path, area, folder.name)
+    assert not (canonical.area_dir(tmp_path, area) / canonical.ACTIVE_NAME).exists()
+
+
+def test_a_preset_of_another_area_is_refused():
+    with pytest.raises(canonical.ConfigError):
+        canonical.parse_options({"area": "hanoi", "aoi": "h3", "h3_preset": "m2-hcm"})
+    assert canonical.parse_options({"area": "vietnam", "aoi": "h3", "h3_preset": "hanoi-48"}).h3_cells
 
 
 def test_landmark_ids_of_an_imported_file(tmp_path):

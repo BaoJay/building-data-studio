@@ -6,6 +6,10 @@ follow one polygon. The registry maps every source record that has been part of 
 
     canonical/<area>/id_registry.parquet      key, building_id, build_id
 
+Areas overlap (Hà Nội is in Việt Nam), so a key the area's registry lacks is looked up in the
+registries of the other areas: a Milestone 2 build keeps the ids of Milestone 1. Where two registries
+disagree, the area's own id stands. Only the area's own keys are written back.
+
 A new build looks up, for each canonical building, the key of its winning footprint first, then
 the keys of its evidence (a house mapped on OSM where a Google footprint used to stand keeps the
 id the Google footprint had). The first id not already taken in this build wins; with none, a new
@@ -31,6 +35,8 @@ from typing import Any
 from .sqlbuild import sql_str
 
 FILE_NAME = "id_registry.parquet"
+# A winner keeps its id in this order: OSM footprints outrank Google's, which outrank GBA's.
+FAMILY_RANK = {"osm": 0, "gob": 1, "gba_ms": 2}
 OSM_ID_RE = re.compile(r"^(way|relation|node)/\d+$")
 PLUS_CODE_RE = re.compile(r"^[23456789CFGHJMPQRVWX]{8}\+[23456789CFGHJMPQRVWX]{2,}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
@@ -64,14 +70,32 @@ class Registry:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.ids: dict[str, str] = {}
+        self.others: dict[str, str] = {}  # keys only the registries of other areas have
+        self.conflicts = 0  # keys to which another area gives another id
 
     @classmethod
-    def load(cls, con: Any, path: Path) -> Registry:
+    def load(cls, con: Any, path: Path, others: Iterable[Path] = ()) -> Registry:
+        def read(p: Path) -> dict[str, str]:
+            if not p.is_file():
+                return {}
+            return dict(con.execute(f"SELECT key, building_id FROM read_parquet({sql_str(str(p))})").fetchall())
+
         reg = cls(path)
-        if path.is_file():
-            rows = con.execute(f"SELECT key, building_id FROM read_parquet({sql_str(str(path))})").fetchall()
-            reg.ids = dict(rows)
+        reg.ids = read(path)
+        for other in others:
+            for key, bid in read(other).items():
+                own = reg.get(key)
+                if own is None:
+                    reg.others[key] = bid
+                elif own != bid:
+                    reg.conflicts += 1
         return reg
+
+    def get(self, key: str) -> str | None:
+        return self.ids.get(key) or self.others.get(key)
+
+    def items(self) -> Iterable[tuple[str, str]]:
+        return {**self.others, **self.ids}.items()
 
     def __len__(self) -> int:
         return len(self.ids)
@@ -99,9 +123,10 @@ class Registry:
         """building_id of each canonical building.
 
         items: (row key, winner key, evidence keys by decreasing overlap, locked id or None). Locked
-        ids (landmarks) are given first, then the ids of winners already in the registry, then
-        ids inherited from evidence, then new ones; within a pass, in the order given, which the
-        caller sorts so a rebuild of the same input gives the same answer.
+        ids (landmarks) are given first, then the ids of winners already in the registry (OSM first:
+        a footprint that was only evidence shares the id of its OSM building), then ids inherited
+        from evidence, then new ones; within a pass, in the order given, which the caller sorts so a
+        rebuild of the same input gives the same answer.
         """
         items = list(items)
         out: dict[Any, str] = {}
@@ -113,8 +138,8 @@ class Registry:
                 used.add(locked)
                 stats["locked"] += 1
         # A footprint that still exists keeps its id before any other building may inherit it.
-        for row, winner, _, _ in items:
-            bid = self.ids.get(winner)
+        for row, winner, _, _ in sorted(items, key=lambda i: FAMILY_RANK.get(i[1].partition(":")[0], len(FAMILY_RANK))):
+            bid = self.get(winner)
             if row not in out and bid is not None and bid not in used:
                 out[row] = bid
                 used.add(bid)
@@ -122,7 +147,7 @@ class Registry:
         for row, _, evidence, _ in items:
             if row in out:
                 continue
-            bid = next((b for b in (self.ids.get(k) for k in evidence) if b is not None and b not in used), None)
+            bid = next((b for b in (self.get(k) for k in evidence) if b is not None and b not in used), None)
             if bid is not None:
                 stats["inherited"] += 1
             else:

@@ -620,9 +620,21 @@ Mục **Thuộc tính GLB cho Mobile** trong drawer liệt kê mọi giá trị 
 | `baseColorFactor × COLOR_0 × baseColorTexture` | Màu nền, chiếu sáng như fill-extrusion |
 | `NORMAL`, `alphaMode MASK`, `doubleSided`, `KHR_texture_transform` | Ánh sáng, Fresnel, cắt alpha, hai mặt, UV |
 
-Go baker của Mobile phải giữ `TEXCOORD_1`, `emissiveTexture` + `texCoord`, ảnh JPEG, `materials[].extras` và `asset.extras`. Nếu baker bỏ `extras`, cần một chỗ khác mang `emissive_group` và `surface_type`.
+##### Gói LMK3 / LMK4 trên app Mobile
 
-Công thức, shader và ghi chú cho Mobile (Android / iOS) nằm chung trong [`app/static/landmark-light.js`](app/static/landmark-light.js). MapOps web và renderer LMK3 của app Mobile port nguyên công thức này. `tests/test_landmark.py` kiểm tra công thức với chính code của MapLibre, với màu pixel MapLibre vẽ ra ở cả 5 chế độ, và chạy file JS bằng Node để so với bản port Python. Ba điều dễ sai khi port:
+App không đọc GLB trực tiếp. MapOps bake GLB thành gói LMK3 và LMK4 khi release landmark. **App Mobile production đã đọc được LMK4** (cập nhật 25/12/2026). Mỗi mức zoom của layer `landmark-v2` dùng LMK4 nếu đã build, nếu chưa thì dùng LMK3; layer `landmark` luôn là LMK3.
+
+| Trong GLB | LMK3 | LMK4 |
+|---|---|---|
+| `baseColorFactor`, `baseColorTexture` | Có | Có |
+| `COLOR_0` | Không, bị bỏ khi bake | Có, kèm cờ báo renderer nhân màu đỉnh |
+| `emissive_group`, `emissiveFactor`, `emissiveTexture`, `emissive_strength` | Không | Có |
+| `TEXCOORD_1`, `surface_type: "glass"` | Không | Có |
+
+- **Màu theo thời điểm:** cả hai gói chỉ có một màu nền cho mỗi vật liệu, không có bảng màu theo dawn / day / dusk / night. LMK4 mang dữ liệu phát sáng để app chỉnh cường độ theo preset.
+- **Bake LMK4 từ chối GLB** có `alphaMode` khác `OPAQUE`, `doubleSided`, thiếu `NORMAL`, có `KHR_texture_transform` hoặc extension khác `KHR_materials_emissive_strength`. Studio vẫn hiển thị được một số GLB này, nên cần xem kết quả build LMK4 trong MapOps sau khi release.
+
+Công thức, shader và ghi chú cho Mobile (Android / iOS) nằm chung trong [`app/static/landmark-light.js`](app/static/landmark-light.js). MapOps web và renderer landmark của app Mobile port nguyên công thức này. `tests/test_landmark.py` kiểm tra công thức với chính code của MapLibre, với màu pixel MapLibre vẽ ra ở cả 5 chế độ, và chạy file JS bằng Node để so với bản port Python. Ba điều dễ sai khi port:
 
 - Mọi phép tính làm trên giá trị sRGB thô (0..1), như màu viết trong style: không đổi sang linear, không tone mapping. Texture phải upload dạng RGBA8 thường, không dùng sRGB texture.
 - Vector light dài bằng `radial` (1,15), không chuẩn hoá. Tính theo hướng đông-bắc-lên với pháp tuyến hướng ra ngoài, nó là `r·(sin a·sin p, cos a·sin p, cos p)`: mặt tường quay về phía phương vị `a` sáng nhất. Trong code MapLibre có hai chỗ ngược dấu triệt tiêu nhau: phương vị cộng 90° trong hệ toạ độ tile, và pháp tuyến tường hướng vào trong.

@@ -54,10 +54,11 @@
 
     <nav class="tabs" role="tablist" aria-label="Chức năng">
       <button class="tab" role="tab" type="button" data-tab-btn="convert" aria-selected="true">Convert</button>
+      <button class="tab" role="tab" type="button" data-tab-btn="analyze" aria-selected="false">Phân tích</button>
       <button class="tab" role="tab" type="button" data-tab-btn="diff" aria-selected="false">So sánh 2 file (trước release)</button>
     </nav>
 
-    <section class="card" id="inputCard" data-tab="convert">
+    <section class="card" id="inputCard" data-tab="convert analyze">
       <h2><span class="num">1</span> File đầu vào</h2>
       <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Kéo thả hoặc chọn file">
         <svg class="dz-icon" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
@@ -86,6 +87,17 @@
         <button class="btn" id="resetBtn" type="button">Khôi phục mặc định</button>
         <span class="hint" id="runHint"></span>
       </div>
+    </section>
+
+    <section class="card" id="analyzeCard" data-tab="analyze" hidden>
+      <h2><span class="num">2</span> Mục báo cáo</h2>
+      <p class="hint lead">Chỉ tạo báo cáo, không xuất GeoPackage / PMTiles. Chiều cao tính theo Tuỳ chọn của tab Convert.</p>
+      <form id="analyzeForm" autocomplete="off">
+        <div class="checklist" id="analyzeCats" aria-label="Cột phân loại"></div>
+        <label class="check"><input type="checkbox" name="by_province"> Phân tích theo tỉnh thành (34 tỉnh, gán theo vị trí footprint)</label>
+        <label class="check"><input type="checkbox" name="small_on"> Tỉ lệ footprint dưới <input type="number" name="small_m2" min="0.1" step="any" style="width:6em" aria-label="Ngưỡng diện tích (m²)"> m²</label>
+      </form>
+      <div class="run-row"><button class="btn primary" id="analyzeBtn" type="button">Phân tích lại</button></div>
     </section>
 
     <section class="card" id="diffInputCard" data-tab="diff">

@@ -72,6 +72,8 @@ async function init() {
   $("#pathBtn").addEventListener("click", () => openPath($("#pathInput").value));
   $("#pathInput").addEventListener("keydown", (e) => { if (e.key === "Enter") openPath(e.target.value); });
   $("#runBtn").addEventListener("click", runJob);
+  $("#analyzeBtn").addEventListener("click", runAnalysis);
+  $("#analyzeForm").addEventListener("submit", (e) => e.preventDefault());
   $("#resetBtn").addEventListener("click", () => {
     state.prefs = { ...DEFAULTS, out_dir: state.health?.defaults.output_dir || "" };
     savePrefs({});
@@ -415,9 +417,10 @@ function renderTools(health) {
 // ------------------------------------------------------------------ tabs
 function setupTabs() {
   $$("[data-tab-btn]").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tabBtn, true)));
-  const fromHash = location.hash === "#diff" ? "diff" : location.hash === "#convert" ? "convert" : null;
+  const tabs = ["convert", "analyze", "diff"];
+  const fromHash = tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
   setTab(fromHash || loadJSON(TAB_KEY).tab || "convert");
-  window.addEventListener("hashchange", () => { if (["#diff", "#convert"].includes(location.hash)) setTab(location.hash.slice(1)); });
+  window.addEventListener("hashchange", () => { if (tabs.includes(location.hash.slice(1))) setTab(location.hash.slice(1)); });
 }
 
 function setTab(tab, remember = false) {
@@ -442,7 +445,7 @@ function setupDropzone() {
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => {
     e.preventDefault();
-    if (document.body.dataset.tab !== "convert" || e.target.closest(".dropzone")) return;
+    if (document.body.dataset.tab === "diff" || e.target.closest(".dropzone")) return;
     if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
   });
 }
@@ -483,6 +486,7 @@ async function probePath(path, extra = {}, { staged = null } = {}) {
     $("#stagedInfo").innerHTML = "";
   }
   state.staged = staged;
+  $("#analyzeCard").hidden = true;
   box.innerHTML = `<div class="upload-status"><div>Đang đọc file…</div><div class="progress indeterminate"><span></span></div></div>`;
   try {
     const res = await api("/api/probe", { method: "POST", body: { path, sheets: true, ...extra } });
@@ -502,6 +506,8 @@ async function probePath(path, extra = {}, { staged = null } = {}) {
       state.catCols = new Set(res.suggest.category_cols);
       renderOptions(res);
       $("#optionsCard").hidden = false;
+      renderAnalyze();
+      if (document.body.dataset.tab === "analyze") runAnalysis();
     } else {
       $("#optionsCard").hidden = true;
     }
@@ -1019,6 +1025,41 @@ async function runJob() {
   }
 }
 
+// ------------------------------------------------------------------ analysis (report only)
+// The same columns and report choices as the convert form, copied so each tab keeps its own.
+function renderAnalyze() {
+  const el = $("#optForm").elements;
+  const form = $("#analyzeForm").elements;
+  $("#analyzeCats").innerHTML = $("#catList").innerHTML.replaceAll('name="cat"', 'name="acat"');
+  form.by_province.checked = el.by_province.checked;
+  form.small_on.checked = el.small_on.checked;
+  form.small_m2.value = el.small_m2.value;
+  $("#analyzeCard").hidden = false;
+}
+
+async function runAnalysis() {
+  if (!state.probe || state.probe.kind !== "vector") return;
+  const { config } = collectConfig();
+  if (state.probe.crs.missing && !config.input.src_crs) { toast("Cần nhập CRS nguồn (tab Convert)."); return; }
+  const form = $("#analyzeForm").elements;
+  const small = Number(form.small_m2.value);
+  config.output = { ...config.output, report_only: true };
+  config.attributes = { ...config.attributes, columns: null, where: "" };
+  config.tier = { enabled: false }; // recomputing would overwrite the file's own building_tier
+  config.report = { ...config.report, category_cols: $$('input[name="acat"]:checked').map((c) => c.value),
+    by_province: form.by_province.checked, small_m2: form.small_on.checked && small > 0 ? small : null };
+  const btn = $("#analyzeBtn");
+  btn.disabled = true;
+  try {
+    const { id } = await api("/api/jobs", { method: "POST", body: config });
+    showJob(id, true);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ------------------------------------------------------------------ job progress
 function showJob(id, scroll = false) {
   clearTimeout(state.pollTimer);
@@ -1129,11 +1170,51 @@ function renderOutputs(job) {
 // ------------------------------------------------------------------ report
 function renderReport(job) {
   $("#reportCard").hidden = false;
+  if (job.report.versions) renderVersions(job);
+  else renderWholeReport(job, $("#report"));
+}
+
+const versionLabel = (value) => value ?? "(trống)";
+const builtDate = (built) => (built ? new Date(built).toLocaleDateString("vi-VN") : "—");
+
+// Which config_version is newest in the file, and a picker that reports on one version alone.
+function renderVersions(job) {
+  const v = job.report.versions;
+  const latest = v.latest == null ? null : v.rows[0];
+  const head = latest
+    ? `<div class="base-count">Build mới nhất: <code>${esc(versionLabel(latest.value))}</code>, ngày ${builtDate(latest.built)}</div>
+       <p class="hint">${fmtInt(latest.count)} / ${fmtInt(job.report.total)} building (${fmtNum(latest.pct, 2)}%) · chỉ tính các bản có trong file này</p>`
+    : `<p class="hint">Không đọc được ngày từ <code>build_id</code> nên không kết luận bản nào mới nhất.</p>`;
+  const rows = v.rows.map((r, i) => `<tr data-ver="${i}"><td><code>${esc(versionLabel(r.value))}</code></td>
+    <td>${builtDate(r.built)}</td><td class="n">${fmtInt(r.count)}</td><td class="n">${fmtNum(r.pct, 2)}%</td></tr>`).join("");
+  const options = v.rows.map((r, i) => `<option value="${i}">${esc(versionLabel(r.value))} · ${fmtInt(r.count)}</option>`).join("");
+  $("#report").innerHTML = head
+    + `<div class="tbl-wrap"><table class="province-table"><thead><tr><th>config_version</th><th>Build gần nhất</th><th class="n">Building</th><th class="n">%</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <label class="field province-pick"><span>Xem số liệu cho</span><select id="versionSel"><option value="">Toàn file · ${fmtInt(job.report.total)}</option>${options}</select></label>
+    <div id="versionBody"></div>`;
+  const sel = $("#versionSel");
+  const show = (index) => {
+    sel.value = index;
+    state.reportVersion = { job: job.id, index };
+    $$("#report tr[data-ver]").forEach((tr) => tr.classList.toggle("active", tr.dataset.ver === index));
+    if (index === "") { renderWholeReport(job, $("#versionBody")); return; }
+    const { value } = v.rows[index];
+    const item = v.items.find((it) => it.value === value);
+    const r = { ...job.report, ...item.report, building_tier: null, provinces: null, overlap: null, versions: null };
+    $("#versionBody").innerHTML = reportBody(job, r, { scope: "bản này" });
+    bindCopy();
+  };
+  sel.addEventListener("change", () => show(sel.value));
+  $$("#report tr[data-ver]").forEach((tr) => tr.addEventListener("click", () => show(tr.dataset.ver)));
+  show(state.reportVersion?.job === job.id ? state.reportVersion.index : "");
+}
+
+function renderWholeReport(job, box) {
   const pv = job.report.provinces;
-  if (!pv) { $("#report").innerHTML = reportBody(job, job.report); bindCopy(); return; }
+  if (!pv) { box.innerHTML = reportBody(job, job.report); bindCopy(); return; }
   // Keep the province picked while the job polls (the report is redrawn when the job ends).
   const keep = state.reportProvince?.job === job.id ? state.reportProvince.value : "";
-  $("#report").innerHTML = provinceOverview(job, pv) + `<div id="reportBody"></div>`;
+  box.innerHTML = provinceOverview(job, pv) + `<div id="reportBody"></div>`;
   const sel = $("#provinceSel");
   const show = (value) => {
     sel.value = value;
@@ -1240,13 +1321,14 @@ function reportBody(job, r, item = null) {
   const acc = r.accounting || {};
   const idCol = r.id_col || null;
 
-  let html = `<div class="kpis">${kpi(item ? "Building trong tỉnh" : "Tổng building", fmtInt(r.total), item ? `${fmtNum((100 * r.total) / (job.report.total || 1), 2)}% cả file` : "")}`;
+  let html = `<div class="kpis">${kpi(item ? `Building trong ${item.scope || "tỉnh"}` : "Tổng building", fmtInt(r.total), item ? `${fmtNum((100 * r.total) / (job.report.total || 1), 2)}% cả file` : "")}`;
   if (h) {
     html += kpi("Có chiều cao thực", fmtInt(h.real_count), `${fmtNum(h.real_pct, 2)}% · từ cột chiều cao/số tầng`)
       + kpi("Outlier", fmtInt(h.outlier_count), "giá trị gốc ngoài khoảng hợp lệ")
       + kpi("height_m trung vị", `${fmtNum(h.stats.median)} m`, `TB ${fmtNum(h.stats.mean)} · p90 ${fmtNum(h.stats.p90)} · p99 ${fmtNum(h.stats.p99)}`)
       + kpi("height_m cao nhất", `${fmtNum(h.stats.max)} m`, `thấp nhất ${fmtNum(h.stats.min)} m`);
   }
+  if (r.small) html += kpi(`Footprint < ${r.small.below_m2} m²`, fmtInt(r.small.count), `${fmtNum(r.small.pct, 2)}%`);
   html += `</div>`;
 
   const flow = [`Input ${fmtInt(acc.input_count)}`, `GPKG ${fmtInt(acc.normalized_count)}`];

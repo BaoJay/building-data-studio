@@ -8,6 +8,8 @@ App chạy local (trên trình duyệt) để chuyển dữ liệu building từ
 
 Có giao diện kéo thả, nút tải file và nút mở thư mục output. App tự sinh báo cáo chiều cao và có trang xem bản đồ 3D.
 
+Tab **Phân tích** chỉ tạo báo cáo (không xuất GeoPackage / PMTiles): thả file vào là chạy, tải được `report.md` / `report.json`. File có cột `config_version` thì hiện thêm bảng các version, nêu bản build mới nhất **có trong file** (theo ngày giờ trong `build_id`) và xem được số liệu riêng từng bản. Chiều cao tính theo Tuỳ chọn của tab Convert.
+
 Tab **So sánh 2 file** so sánh bản production (A) với bản sắp release (B) và đưa ra kết luận **Pass / Warn / Fail** trước khi release (xem [mục 9](#9-so-sánh-2-file-trước-release)).
 
 Trang **Indoor map** (`/indoor`, bản PoC) vẽ bản đồ trong nhà cho một toà được chọn (TTTM, siêu thị) theo chuẩn **OGC IndoorGML 2.0**: tầng, không gian, cửa, thang, tự sinh đồ thị điều hướng, tìm đường nhiều tầng và xuất IndoorGML / GeoJSON (xem [mục 10](#10-indoor-map-poc-theo-indoorgml-20)).

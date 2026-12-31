@@ -33,7 +33,7 @@ from . import __version__, buildingtier, overlap, probe, provinces, shadows, til
 from .jobs import FileRegistry, Job, Step
 from .probe import GENERATED_FIELDS, ProbeError
 from .probe import quote_ident as q
-from .report import ReportSpec, build_group_reports, build_report, render_markdown
+from .report import ReportSpec, build_group_reports, build_report, render_markdown, version_section
 from .sqlbuild import (
     HEIGHT_FIELD,
     RAW_HEIGHT_FIELD,
@@ -128,6 +128,7 @@ class JobConfig:
     tier_osm_tags: Path | None = None  # OSM tags Parquet (osm_id, tags); None = newest canonical snapshot
     small_m2: float | None = None  # report the share of footprints below this area; None = off
     by_province: bool = False  # add column `province` (app.provinces) and a report per province
+    report_only: bool = False  # tab "Phân tích": the report and a report per config_version, no data outputs
 
 
 def _small_m2(raw: Any) -> float | None:
@@ -178,7 +179,10 @@ def parse_config(raw: dict[str, Any]) -> JobConfig:
     want_gpkg = bool(out.get("gpkg", True))
     want_pmtiles = bool(out.get("pmtiles", True))
     want_csv = bool(out.get("csv", False))
-    if not (want_gpkg or want_pmtiles or want_csv):
+    report_only = bool(out.get("report_only", False))
+    if report_only:
+        want_gpkg = want_pmtiles = want_csv = False
+    elif not (want_gpkg or want_pmtiles or want_csv):
         raise ConfigError("Chọn ít nhất một output: GeoPackage, PMTiles hoặc CSV.")
 
     out_dir = Path(str(out.get("dir") or DEFAULT_OUTPUT_DIR)).expanduser()
@@ -264,6 +268,7 @@ def parse_config(raw: dict[str, Any]) -> JobConfig:
         by_province=bool(report_raw.get("by_province", False)),
         keep_temp=bool(out.get("keep_temp", False)),
         want_csv=want_csv,
+        report_only=report_only,
         tier=bool(tier_raw.get("enabled")),
         tier_osm_tags=tier_osm_tags,
     )
@@ -813,6 +818,9 @@ class Pipeline(StagedPipeline):
             report["provinces"] = {"column": provinces.COLUMN, "source": self.province_info["source"],
                                    "unassigned": self.province_info["unassigned"],
                                    "count": sum(1 for it in items if it["value"] is not None), "items": items}
+        if cfg.report_only and (versions := version_section(self.normalized, cfg.gpkg_layer)):
+            versions["items"] = build_group_reports(self.normalized, spec, versions["column"])
+            report["versions"] = versions
         report["accounting"] = self.accounting
         report["rule"] = asdict(rule) if rule else None
         report["id_col"] = id_col
@@ -842,6 +850,7 @@ class Pipeline(StagedPipeline):
             self.job.add_log(f"CẢNH BÁO: không tính được chồng lấn footprint: {exc}")
             return
         groups = section.pop("groups", None) or {}
+        self._small_per_version()
         with self.job.lock:
             report = {**(self.job.report or {}), "overlap": section}
             for item in (report.get("provinces") or {}).get("items", []):
@@ -853,6 +862,24 @@ class Pipeline(StagedPipeline):
                          f"({section['ratio_pct']}%), {section['pairs']:,} cặp ≥ {section['min_m2']:g} m²")
         if sm := section.get("small"):
             self.job.add_log(f"Footprint < {sm['below_m2']:g} m²: {sm['count']:,}/{section['footprints']:,} ({sm['pct']}%)")
+
+    def _small_per_version(self) -> None:
+        """Share of small footprints for each config_version (a plain scan, no pair search)."""
+        versions = (self.job.report or {}).get("versions")
+        if not versions or not self.cfg.small_m2:
+            return
+        sql = overlap.total_sql(self.cfg.gpkg_layer, GEOM_NAME, self.cfg.parts is not None, self.cfg.small_m2,
+                                group_col=versions["column"])
+        out = self.work / "version_small.csv"
+        out.unlink(missing_ok=True)
+        self._run([tools.require("ogr2ogr"), "-f", "CSV", str(out), str(self.normalized), "-sql", sql], Step("", ""))
+        with out.open(encoding="utf-8", newline="") as fh:
+            rows = {(r["grp"] or None): r for r in csv.DictReader(fh)}
+        for item in versions["items"]:
+            if r := rows.get(item["value"]):
+                n, small = int(r["n"]), int(float(r["small"] or 0))
+                item["report"]["small"] = {"below_m2": self.cfg.small_m2, "count": small,
+                                           "pct": round(100 * small / n, 2) if n else 0.0}
 
     def _step_fgb(self, step: Step) -> None:
         cfg = self.cfg

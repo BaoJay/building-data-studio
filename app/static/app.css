@@ -327,7 +327,8 @@ td.id { font-family: var(--font-mono); font-size: 11.5px; max-width: 220px; over
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 .tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 a.tab { text-decoration: none; margin-left: auto; }
-body[data-tab="convert"] [data-tab="diff"], body[data-tab="diff"] [data-tab="convert"] { display: none !important; }
+body[data-tab="convert"] [data-tab]:not([data-tab~="convert"]), body[data-tab="analyze"] [data-tab]:not([data-tab~="analyze"]),
+body[data-tab="diff"] [data-tab]:not([data-tab~="diff"]) { display: none !important; }
 
 /* ---------- diff: hai ô A / B ---------- */
 .lead { margin: calc(-1 * var(--space-2)) 0 var(--space-4); }

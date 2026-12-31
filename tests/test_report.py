@@ -1,5 +1,8 @@
+import sqlite3
 import struct
+from contextlib import closing
 
+from app import report
 from app.report import gpkg_envelope, histogram, quantile, render_markdown
 
 
@@ -41,3 +44,17 @@ def test_render_markdown_smoke() -> None:
                               "other_count": 0}], "outliers": []}
     md = render_markdown(report, "demo")
     assert "Báo cáo chiều cao — demo" in md and "| A | 2 | 100.0 |" in md
+
+
+def test_version_section_picks_newest_build_id(tmp_path):
+    db = tmp_path / "v.gpkg"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE b (config_version TEXT, build_id TEXT)")
+        conn.executemany("INSERT INTO b VALUES (?, ?)", [("old", "build-bldg-20261012-082046")] * 3 + [
+            ("new", "build-bldg-20261229-164843"), (None, "import:x")])
+    v = report.version_section(db, "b")
+    assert v["latest"] == "new"
+    assert [(r["value"], r["count"]) for r in v["rows"]] == [("new", 1), ("old", 3), (None, 1)]
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("UPDATE b SET build_id = NULL")
+    assert report.version_section(db, "b")["latest"] is None

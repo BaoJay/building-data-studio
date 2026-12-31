@@ -172,6 +172,20 @@ def test_csv_only_output_for_qc(plain_parquet: Path, tmp_path: Path) -> None:
     assert "geom" not in rows[0] and "fid" not in rows[0] and rows[0]["height_m"]
 
 
+def test_report_only_splits_by_config_version(plain_parquet: Path, tmp_path: Path) -> None:
+    src = tmp_path / "versions.parquet"
+    sql = ("SELECT *, CASE WHEN building_id = (SELECT building_id FROM mini LIMIT 1) THEN 'v2' ELSE 'v1' END AS config_version, CASE WHEN building_id = (SELECT building_id FROM mini LIMIT 1) "
+           "THEN 'build-20261229-000000' ELSE 'build-20261001-000000' END AS build_id FROM mini")
+    subprocess.run([tools.require("ogr2ogr"), "-f", "Parquet", str(src), str(plain_parquet), "-dialect", "SQLite",
+                    "-sql", sql], check=True, capture_output=True)
+    cfg = _config(src, tmp_path / "out", output={"report_only": True}, report={"small_m2": 1e6})
+    result = _run(cfg)
+    assert not {"gpkg", "pmtiles", "csv"} & set(result["outputs"])
+    versions = result["report"]["versions"]
+    assert versions["latest"] == "v2"
+    assert [item["report"]["small"]["count"] for item in versions["items"]] == [len(BUILDINGS) - 2, 1]  # the building part is not a footprint
+
+
 def test_no_output_is_rejected(plain_parquet: Path, tmp_path: Path) -> None:
     with pytest.raises(pipeline.ConfigError):
         pipeline.parse_config(_config(plain_parquet, tmp_path / "out", output={"gpkg": False, "pmtiles": False}))

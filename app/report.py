@@ -8,6 +8,7 @@ box stored in each GeoPackage geometry header.
 from __future__ import annotations
 
 import math
+import re
 import sqlite3
 from contextlib import closing
 import struct
@@ -106,6 +107,37 @@ def build_group_reports(gpkg: Path, spec: ReportSpec, column: str, labels: dict[
         r = build_report(gpkg, sub)
         out.append({"value": value, "code": (labels or {}).get(value), "report": r})
     return out
+
+
+VERSION_COLUMN, BUILD_COLUMN = "config_version", "build_id"
+_BUILD_STAMP = re.compile(r"(\d{8})-(\d{6})")
+
+
+def version_section(gpkg: Path, table: str) -> dict[str, Any] | None:
+    """One row per config_version, newest build first, and which version that is. None without the column.
+
+    "Newest" is the date-time inside build_id (build-bldg-20261229-164843), not updated_at, which is the
+    same on every row of a MapOps export."""
+    with closing(tools.connect_ro(gpkg)) as conn:
+        columns = _table_columns(conn, table)
+        if VERSION_COLUMN not in columns:
+            return None
+        build = q(BUILD_COLUMN) if BUILD_COLUMN in columns else "NULL"
+        groups = conn.execute(f"SELECT {q(VERSION_COLUMN)}, {build}, COUNT(*) FROM {q(table)} GROUP BY 1, 2").fetchall()
+    found: dict[Any, dict[str, Any]] = {}
+    total = 0
+    for version, build_id, n in groups:
+        row = found.setdefault(version, {"value": version, "count": 0, "built": None})
+        row["count"] += n
+        total += n
+        if m := _BUILD_STAMP.search(str(build_id or "")):
+            d, t = m.groups()
+            stamp = f"{d[:4]}-{d[4:6]}-{d[6:]}T{t[:2]}:{t[2:4]}:{t[4:]}"
+            row["built"] = max(row["built"] or "", stamp)
+    rows = sorted(found.values(), key=lambda r: (r["built"] or "", r["count"]), reverse=True)
+    for r in rows:
+        r["pct"] = _pct(r["count"], total)
+    return {"column": VERSION_COLUMN, "rows": rows, "latest": rows[0]["value"] if rows and rows[0]["built"] else None}
 
 
 def _sql_text(value: Any) -> str:
@@ -311,6 +343,10 @@ def render_markdown(report: dict[str, Any], title: str) -> str:
         lines.append(f"- Layer bóng `{sh['layer']}` z{sh.get('minzoom', '?')}–{sh.get('maxzoom', '?')}: "
                      f"{sh['features']:,} polygon từ {sh['casting']:,} building{taller}, "
                      f"{(sh.get('tiles_bytes') or 0) / 1e6:.1f} MB tile, {sh['seconds']:.0f}s (nắng: {suns})")
+    if versions := report.get("versions"):
+        lines += ["", "## Theo config_version", "", "| config_version | build gần nhất | Building | % |", "|---|---|---:|---:|",
+                  *[f"| {r['value'] or '(trống)'} | {(r['built'] or '—').replace('T', ' ')} | {r['count']:,} | {r['pct']} |"
+                    for r in versions["rows"]], ""]
     height = report.get("height")
     if height:
         s = height["stats"]

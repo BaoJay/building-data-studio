@@ -33,7 +33,7 @@ from . import __version__, buildingtier, overlap, probe, provinces, shadows, til
 from .jobs import FileRegistry, Job, Step
 from .probe import GENERATED_FIELDS, ProbeError
 from .probe import quote_ident as q
-from .report import ReportSpec, build_group_reports, build_report, render_markdown, version_section
+from .report import ReportSpec, build_group_reports, build_report, cell_section, render_markdown, version_section
 from .sqlbuild import (
     HEIGHT_FIELD,
     RAW_HEIGHT_FIELD,
@@ -821,6 +821,7 @@ class Pipeline(StagedPipeline):
         if cfg.report_only and (versions := version_section(self.normalized, cfg.gpkg_layer)):
             versions["items"] = build_group_reports(self.normalized, spec, versions["column"])
             report["versions"] = versions
+            report["cells"] = cell_section(self.normalized, cfg.gpkg_layer, GEOM_NAME)
         report["accounting"] = self.accounting
         report["rule"] = asdict(rule) if rule else None
         report["id_col"] = id_col

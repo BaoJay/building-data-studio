@@ -8,7 +8,7 @@ App chạy local (trên trình duyệt) để chuyển dữ liệu building từ
 
 Có giao diện kéo thả, nút tải file và nút mở thư mục output. App tự sinh báo cáo chiều cao và có trang xem bản đồ 3D.
 
-Tab **Phân tích** chỉ tạo báo cáo (không xuất GeoPackage / PMTiles): thả file vào là chạy, tải được `report.md` / `report.json`. File có cột `config_version` thì hiện thêm bảng các version, nêu bản build mới nhất **có trong file** (theo ngày giờ trong `build_id`) và xem được số liệu riêng từng bản. Chiều cao tính theo Tuỳ chọn của tab Convert.
+Tab **Phân tích** chỉ tạo báo cáo (không xuất GeoPackage / PMTiles): thả file vào là chạy, tải được `report.md` / `report.json`. File có cột `config_version` thì hiện thêm bảng các version, nêu bản build mới nhất **có trong file** (theo ngày giờ trong `build_id`) và xem được số liệu riêng từng bản. Mục **Kiểm tra ô H3 r8** nhận danh sách ô dán vào (trình duyệt nhớ lại) và cho biết ô nào chưa có building active ở version mong đợi, hoặc không có trong file; copy được các ô còn sót, tải được CSV. Chiều cao tính theo Tuỳ chọn của tab Convert.
 
 Tab **So sánh 2 file** so sánh bản production (A) với bản sắp release (B) và đưa ra kết luận **Pass / Warn / Fail** trước khi release (xem [mục 9](#9-so-sánh-2-file-trước-release)).
 

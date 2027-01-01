@@ -12,6 +12,7 @@ import subprocess
 from contextlib import closing
 from pathlib import Path
 
+import h3
 import pytest
 
 from app import pipeline, tools
@@ -175,7 +176,8 @@ def test_csv_only_output_for_qc(plain_parquet: Path, tmp_path: Path) -> None:
 def test_report_only_splits_by_config_version(plain_parquet: Path, tmp_path: Path) -> None:
     src = tmp_path / "versions.parquet"
     sql = ("SELECT *, CASE WHEN building_id = (SELECT building_id FROM mini LIMIT 1) THEN 'v2' ELSE 'v1' END AS config_version, CASE WHEN building_id = (SELECT building_id FROM mini LIMIT 1) "
-           "THEN 'build-20261229-000000' ELSE 'build-20261001-000000' END AS build_id FROM mini")
+           "THEN 'build-20261229-000000' ELSE 'build-20261001-000000' END AS build_id, "
+           "CASE WHEN building_id = (SELECT building_id FROM mini LIMIT 1 OFFSET 1) THEN 'retired' ELSE 'active' END AS status FROM mini")
     subprocess.run([tools.require("ogr2ogr"), "-f", "Parquet", str(src), str(plain_parquet), "-dialect", "SQLite",
                     "-sql", sql], check=True, capture_output=True)
     cfg = _config(src, tmp_path / "out", output={"report_only": True}, report={"small_m2": 1e6})
@@ -184,6 +186,14 @@ def test_report_only_splits_by_config_version(plain_parquet: Path, tmp_path: Pat
     versions = result["report"]["versions"]
     assert versions["latest"] == "v2"
     assert [item["report"]["small"]["count"] for item in versions["items"]] == [len(BUILDINGS) - 2, 1]  # the building part is not a footprint
+    cells = result["report"]["cells"]
+    assert (cells["active"], cells["retired"], cells["unplaced"]) == (len(BUILDINGS) - 1, 1, 0)
+    got: dict = {}
+    for i in (i for i in range(len(BUILDINGS)) if i != 1):
+        x, y = _square(i)[0][0]
+        per = got.setdefault(h3.latlng_to_cell(y + 0.00025, x + 0.00025, 8), {})
+        per["v2" if i == 0 else "v1"] = per.get("v2" if i == 0 else "v1", 0) + 1
+    assert {c["cell"]: dict(c["versions"]) for c in cells["cells"]} == got
 
 
 def test_no_output_is_rejected(plain_parquet: Path, tmp_path: Path) -> None:

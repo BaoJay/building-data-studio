@@ -109,6 +109,7 @@ def build_group_reports(gpkg: Path, spec: ReportSpec, column: str, labels: dict[
     return out
 
 
+H3_RES = 8  # the cells builds are planned in
 VERSION_COLUMN, BUILD_COLUMN = "config_version", "build_id"
 _BUILD_STAMP = re.compile(r"(\d{8})-(\d{6})")
 
@@ -138,6 +139,34 @@ def version_section(gpkg: Path, table: str) -> dict[str, Any] | None:
     for r in rows:
         r["pct"] = _pct(r["count"], total)
     return {"column": VERSION_COLUMN, "rows": rows, "latest": rows[0]["value"] if rows and rows[0]["built"] else None}
+
+
+def cell_section(gpkg: Path, table: str, geom_col: str) -> dict[str, Any]:
+    """Buildings per H3 r8 cell and config_version, retired ones left out. A building is in the cell of
+    its bounding box centre (as app.provinces does), read from the GeoPackage geometry header."""
+    import h3
+
+    with closing(tools.connect_ro(gpkg)) as conn:
+        columns = _table_columns(conn, table)
+        retired = "lower(coalesce(\"status\", '')) = 'retired'" if "status" in columns else "0"
+        found: dict[str, dict[Any, int]] = {}
+        out = {"res": H3_RES, "active": 0, "retired": 0, "unplaced": 0}
+        # 64 bytes hold the header and its envelope (or a whole point), so big footprints cost nothing.
+        for blob, version, gone in conn.execute(
+                f"SELECT substr({q(geom_col)}, 1, 64), {q(VERSION_COLUMN)}, {retired} FROM {q(table)}"):
+            if gone:
+                out["retired"] += 1
+                continue
+            out["active"] += 1
+            box = gpkg_envelope(blob)
+            if box is None:
+                out["unplaced"] += 1
+                continue
+            versions = found.setdefault(h3.latlng_to_cell((box[1] + box[3]) / 2, (box[0] + box[2]) / 2, H3_RES), {})
+            versions[version] = versions.get(version, 0) + 1
+    out["cells"] = [{"cell": cell, "count": sum(v.values()), "versions": sorted(v.items(), key=lambda kv: -kv[1])}
+                    for cell, v in sorted(found.items())]
+    return out
 
 
 def _sql_text(value: Any) -> str:

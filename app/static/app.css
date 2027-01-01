@@ -691,7 +691,13 @@ input[type="range"] { accent-color: var(--accent); width: 100%; margin: 0; }
 @media (max-width: 720px) { .canon-form .row2 { grid-template-columns: 1fr; } }
 
 /* H3 cells of the /preview panel (h3-layer.js) */
-.h3-controls textarea { width: 100%; font-family: var(--font-mono); font-size: 12px; resize: vertical; }
+.h3-check { display: grid; gap: var(--space-3); }
+.h3-check > .field { max-width: 360px; }
+.h3-check summary { cursor: pointer; }
+#h3Result { display: grid; gap: var(--space-3); }
+#h3Result .base-count { font: 600 24px/32px var(--font-serif); font-variant-numeric: lining-nums; }
+#h3Result p { margin: 0; }
+.h3-check textarea, .h3-controls textarea { width: 100%; font-family: var(--font-mono); font-size: 12px; resize: vertical; }
 .h3-controls .hint:empty { display: none; }
 .h3-milestone { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); background: var(--surface-2); }
 .h3-milestone[hidden] { display: none; }

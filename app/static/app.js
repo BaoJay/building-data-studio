@@ -1,6 +1,7 @@
 // Building Data Studio — UI logic (vanilla JS, no build step).
 
 import { $, $$, api, bindDropzone, colOptions, esc, fmtBytes, fmtDur, fmtInt, fmtNum, hbars, kpi, loadJSON, previewUrl, reveal, saveJSON, section, toast, uploadFile } from "./util.js";
+import { mountH3Check } from "./h3check.js";
 import { initDiff, renderDiffReport, setDiffHealth } from "./diff.js";
 
 const GENERATED_HEIGHT = ["height_m", "h_src", "h_outlier"];
@@ -1190,8 +1191,11 @@ function renderVersions(job) {
   const options = v.rows.map((r, i) => `<option value="${i}">${esc(versionLabel(r.value))} · ${fmtInt(r.count)}</option>`).join("");
   $("#report").innerHTML = head
     + `<div class="tbl-wrap"><table class="province-table"><thead><tr><th>config_version</th><th>Build gần nhất</th><th class="n">Building</th><th class="n">%</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div id="h3Check"></div>
     <label class="field province-pick"><span>Xem số liệu cho</span><select id="versionSel"><option value="">Toàn file · ${fmtInt(job.report.total)}</option>${options}</select></label>
     <div id="versionBody"></div>`;
+  if (state.h3Picked?.job !== job.id) state.h3Picked = { job: job.id };
+  if (job.report.cells && v.rows.length) mountH3Check($("#h3Check"), { cells: job.report.cells, versions: v, name: job.name, picked: state.h3Picked });
   const sel = $("#versionSel");
   const show = (index) => {
     sel.value = index;
